@@ -247,6 +247,37 @@ class Repository:
             rows = (await conn.execute(stmt)).all()
         return [_track_from_row(r, stale=not r.fresh) for r in rows]
 
+    async def load_current(self, now: datetime) -> list[Observation]:
+        """Non-stale current-state rows as observations, for warming the live
+        pipeline after a restart."""
+        fresh = or_(
+            *(
+                and_(tracks.c.kind == k.value, tracks.c.observed_at >= now - self.stale_windows[k])
+                for k in EntityKind
+            )
+        )
+        stmt = select(tracks).where(fresh).order_by(tracks.c.observed_at)
+        async with self.engine.connect() as conn:
+            rows = (await conn.execute(stmt)).all()
+        return [
+            Observation(
+                source=r.source,
+                kind=EntityKind(r.kind),
+                entity_id=r.entity_id,
+                observed_at=r.observed_at,
+                received_at=r.received_at,
+                lat=r.lat,
+                lon=r.lon,
+                altitude_m=r.altitude_m,
+                speed_mps=r.speed_mps,
+                heading_deg=r.heading_deg,
+                vertical_rate_mps=r.vertical_rate_mps,
+                callsign=r.callsign,
+                on_ground=r.on_ground,
+            )
+            for r in rows
+        ]
+
     async def get_history(
         self, track_key: str, since: datetime, until: datetime | None = None
     ) -> list[HistoryPoint]:

@@ -29,6 +29,17 @@ class FakeRepo:
                 self.current[o.track_key] = o
         return WriteResult(observations_inserted=len(history), tracks_upserted=len(current))
 
+    async def load_current(self, now: datetime) -> list[Observation]:
+        windows = {"aircraft": 60, "vessel": 600}
+        return sorted(
+            (
+                o
+                for o in self.current.values()
+                if (now - o.observed_at).total_seconds() <= windows[o.kind.value]
+            ),
+            key=lambda o: o.observed_at,
+        )
+
     async def get_history(
         self, track_key: str, since: datetime, until: datetime | None = None
     ) -> list[HistoryPoint]:

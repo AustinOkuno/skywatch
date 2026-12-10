@@ -57,6 +57,7 @@ async def test_geofence_enter_raises_alert_after_confirmation() -> None:
     q = svc.broadcaster.subscribe()
     for i, lon in enumerate([-98.70, -98.65, -98.50, -98.49, -98.48]):
         await svc.handle_observation(make_obs(lat=29.5, lon=lon, t=i * 5, speed_mps=100))
+    await svc.alert_writer.flush()
     enters = [a for a in repo.alerts if a.type == "geofence_enter"]
     assert len(enters) == 1
     assert enters[0].geofence_id == fence.id
@@ -73,6 +74,7 @@ async def test_integrity_alert_on_position_jump() -> None:
     await svc.handle_observation(make_obs(lat=29.5, lon=-98.5, t=0, speed_mps=100))
     await svc.handle_observation(make_obs(lat=29.5, lon=-98.49, t=10, speed_mps=100))
     await svc.handle_observation(make_obs(lat=31.5, lon=-98.49, t=20, speed_mps=100))  # 220 km
+    await svc.alert_writer.flush()
     rules = {a.rule for a in repo.alerts if a.type == "integrity"}
     assert "position_jump" in rules
 
@@ -85,6 +87,8 @@ async def test_alert_still_broadcast_when_db_is_down() -> None:
     await svc.handle_observation(make_obs(lat=29.5, lon=-98.5, t=0, speed_mps=100))
     await svc.handle_observation(make_obs(lat=29.5, lon=-98.49, t=10, speed_mps=100))
     await svc.handle_observation(make_obs(lat=31.5, lon=-98.49, t=20, speed_mps=100))
+    await svc.alert_writer.flush()
+    assert svc.alert_writer.stats.failed >= 1
     msgs = []
     while not q.empty():
         msgs.append(q.get_nowait())
@@ -193,5 +197,80 @@ async def test_track_going_stale_inside_fence_raises_lost_alert() -> None:
         await svc.handle_observation(make_obs(lon=-98.5 + i * 0.001, t=i * 5, speed_mps=10))
     clock.now = T0 + timedelta(seconds=300)
     await svc.housekeeping_once()
+    await svc.alert_writer.flush()
     exits = [a for a in repo.alerts if a.type == "geofence_exit"]
     assert len(exits) == 1 and "lost contact inside SAT box" in exits[0].message
+
+
+async def test_restart_warms_state_without_realerting() -> None:
+    """After a restart, tracks inside a fence are on the map at once and do not
+    raise a second enter alert; stale DB rows are not restored."""
+    repo = FakeRepo()
+    clock = Clock()
+    fence = await repo.create_geofence(GeofenceCreate(name="SAT box", polygon=BOX))
+    # State a previous process left behind in the tracks table.
+    repo.current = {
+        o.track_key: o
+        for o in [
+            make_obs(lat=29.5, lon=-98.5, t=0, entity_id="inside1", speed_mps=10),
+            make_obs(lat=29.5, lon=-98.9, t=0, entity_id="outside", speed_mps=10),
+            make_obs(lat=29.5, lon=-98.5, t=-120, entity_id="stale1"),
+        ]
+    }
+    clock.now = T0 + timedelta(seconds=5)
+    svc = make_service(repo, clock)
+    q = svc.broadcaster.subscribe()
+    await svc.start()
+    try:
+        keys = {t.track_key for t in svc.current_tracks()}
+        assert keys == {"aircraft:inside1", "aircraft:outside"}
+        assert svc.geofences.inside("aircraft:inside1") == {fence.id}
+        assert svc.pipeline.stats.received == 0  # restoring is not receiving
+        for i in range(1, 4):
+            await svc.handle_observation(
+                make_obs(lat=29.5, lon=-98.5, t=i * 5, entity_id="inside1", speed_mps=10)
+            )
+        # A redelivered pre-restart observation is a duplicate, not new.
+        await svc.handle_observation(make_obs(lat=29.5, lon=-98.9, t=0, entity_id="outside"))
+        assert svc.pipeline.stats.duplicate == 1
+        await svc.alert_writer.flush()
+        assert [a for a in repo.alerts if a.type == "geofence_enter"] == []
+        msgs = [q.get_nowait() for _ in range(q.qsize())]
+        assert not [m for m in msgs if m["type"] == "alert"]
+    finally:
+        await svc.stop()
+
+
+async def test_warm_start_survives_db_error() -> None:
+    repo = FakeRepo()
+
+    async def boom(now: object) -> list[object]:
+        raise ConnectionError("db down")
+
+    repo.load_current = boom  # type: ignore[assignment,method-assign]
+    svc = make_service(repo)
+    assert await svc.warm_start() == 0
+    assert svc.current_tracks() == []
+
+
+async def test_evicted_tracks_release_geofence_state() -> None:
+    """LRU eviction under max_tracks used to leave geofence state behind forever
+    (only expiry released it), and the map never got a remove message."""
+    from skywatch.pipeline import PipelineConfig
+    from skywatch.service import ServiceConfig
+
+    repo = FakeRepo()
+    clock = Clock()
+    svc = TrackingService(
+        repo, [], config=ServiceConfig(pipeline=PipelineConfig(max_tracks=2)), clock=clock
+    )
+    svc.fence_changed(await repo.create_geofence(GeofenceCreate(name="SAT box", polygon=BOX)))
+    q = svc.broadcaster.subscribe()
+    for i in range(10):
+        await svc.handle_observation(make_obs(t=i, entity_id=f"e{i}"))
+    await svc.housekeeping_once()
+    assert svc.geofences.track_count == 2
+    removed = [
+        m["track_key"] for m in [q.get_nowait() for _ in range(q.qsize())] if m["type"] == "remove"
+    ]
+    assert sorted(removed) == [f"aircraft:e{i}" for i in range(8)]

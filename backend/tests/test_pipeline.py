@@ -209,3 +209,23 @@ def test_deterministic_replay() -> None:
         runs.append([p.process(o).outcome for o in stream])
     assert runs[0] == runs[1]
     assert runs[0] == [Outcome.NEW, Outcome.NEW, Outcome.UPDATED, Outcome.DUPLICATE, Outcome.LATE]
+
+
+def test_restore_seeds_current_state_without_stats() -> None:
+    p = TrackPipeline()
+    assert p.restore([obs(10, entity_id="a"), obs(5, entity_id="a"), obs(3, entity_id="b")]) == 2
+    assert p.get("aircraft:a").observed_at == T0 + timedelta(seconds=10)  # type: ignore[union-attr]
+    assert p.stats.received == 0 and p.watermark == T0 + timedelta(seconds=10)
+    assert p.process(obs(10, entity_id="a")).outcome == Outcome.DUPLICATE
+    assert p.process(obs(8, entity_id="a")).outcome == Outcome.LATE
+    assert p.process(obs(11, entity_id="a")).outcome == Outcome.UPDATED
+
+
+def test_expire_reports_evicted_tracks_once() -> None:
+    p = TrackPipeline(PipelineConfig(max_tracks=1))
+    p.process(obs(0, entity_id="a"))
+    p.process(obs(1, entity_id="b"))  # evicts a
+    p.process(obs(2, entity_id="c"))  # evicts b
+    p.process(obs(3, entity_id="b"))  # b is back (evicting c): b must not be reported
+    assert p.expire(T0 + timedelta(seconds=4)) == ["aircraft:a", "aircraft:c"]
+    assert p.expire(T0 + timedelta(seconds=4)) == []

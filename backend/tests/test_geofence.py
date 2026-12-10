@@ -142,3 +142,27 @@ def test_multiple_tracks_independent() -> None:
     assert a == ["geofence_enter"]
     assert b == []
     assert eng.inside("vessel:1") == {1}
+
+
+def test_restore_sets_side_without_events() -> None:
+    from datetime import UTC, datetime
+
+    from skywatch.geofence import Geofence, GeofenceEngine
+    from skywatch.models import EntityKind, Observation
+
+    at = datetime(2026, 12, 1, tzinfo=UTC)
+    box = [(-98.6, 29.4), (-98.4, 29.4), (-98.4, 29.6), (-98.6, 29.6)]
+    eng = GeofenceEngine([Geofence(1, "box", box)])
+    o = Observation(
+        source="t",
+        kind=EntityKind.VESSEL,
+        entity_id="x",
+        observed_at=at,
+        received_at=at,
+        lat=29.5,
+        lon=-98.5,
+    )
+    eng.restore(o)
+    assert eng.inside("vessel:x") == {1}
+    eng.restore(o.model_copy(update={"lon": -99.0}))  # not newer: ignored
+    assert eng.inside("vessel:x") == {1} and eng.track_count == 1

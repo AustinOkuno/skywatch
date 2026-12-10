@@ -23,7 +23,7 @@ timestamps, and at most ``max_tracks`` tracks are remembered (LRU eviction).
 from __future__ import annotations
 
 from collections import OrderedDict, deque
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import StrEnum
@@ -129,6 +129,9 @@ class TrackPipeline:
         self._current: dict[str, Observation] = {}
         self._memory: OrderedDict[str, _TrackMemory] = OrderedDict()
         self._watermark: datetime | None = None
+        # Tracks dropped from current state by LRU eviction, reported by the next
+        # expire() so callers can release per-track state (geofences, integrity).
+        self._evicted: list[str] = []
 
     # -- queries -------------------------------------------------------------
     @property
@@ -178,7 +181,8 @@ class TrackPipeline:
             self._memory[key] = mem
             while len(self._memory) > cfg.max_tracks:
                 evicted, _ = self._memory.popitem(last=False)
-                self._current.pop(evicted, None)
+                if self._current.pop(evicted, None) is not None:
+                    self._evicted.append(evicted)
                 self.stats.evicted += 1
 
         if self._watermark is None or obs.observed_at > self._watermark:
@@ -199,9 +203,41 @@ class TrackPipeline:
         self.stats.updated += 1
         return PipelineResult(Outcome.UPDATED, key)
 
+    def restore(self, observations: Iterable[Observation]) -> int:
+        """Seed current state, e.g. from the database after a restart.
+
+        Each observation becomes its track's current state (and is remembered for
+        dedupe) unless the pipeline already knows something as new or newer.
+        Stats are not touched: nothing was received. Returns tracks restored.
+        """
+        restored = 0
+        for obs in observations:
+            key = obs.track_key
+            mem = self._memory.get(key)
+            if mem is not None and obs.observed_at <= mem.latest:
+                continue
+            if mem is None:
+                mem = self._memory[key] = _TrackMemory(latest=obs.observed_at)
+            mem.latest = obs.observed_at
+            mem.recent.append(obs.observed_at)
+            if len(mem.recent) > self.config.dedupe_window:
+                mem.recent.popleft()
+            self._memory.move_to_end(key)
+            self._current[key] = obs
+            if self._watermark is None or obs.observed_at > self._watermark:
+                self._watermark = obs.observed_at
+            restored += 1
+            while len(self._memory) > self.config.max_tracks:
+                evicted, _ = self._memory.popitem(last=False)
+                if self._current.pop(evicted, None) is not None:
+                    self._evicted.append(evicted)
+        return restored
+
     def expire(self, now: datetime) -> list[str]:
         """Remove and return tracks whose latest observation is older than their
-        kind's stale window. Also forgets dedupe memory older than the horizon."""
+        kind's stale window, plus tracks LRU-evicted since the last call (each
+        reported once, unless it has come back since). Also forgets dedupe
+        memory that can no longer matter."""
         windows = self.config.stale_windows
         gone = [
             key for key, obs in self._current.items() if now - obs.observed_at > windows[obs.kind]
@@ -209,6 +245,9 @@ class TrackPipeline:
         for key in gone:
             del self._current[key]
         self.stats.expired += len(gone)
+        evicted = [k for k in dict.fromkeys(self._evicted) if k not in self._current]
+        self._evicted.clear()
+        gone.extend(k for k in evicted if k not in gone)
 
         forget_before = now - max(self.config.horizon, *windows.values())
         # Forgetting is only safe once every straggler for the track would be
