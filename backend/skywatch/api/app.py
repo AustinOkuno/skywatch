@@ -17,6 +17,8 @@ from typing import Annotated, Any
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi import Path as PathParam
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, Response
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from starlette.websockets import WebSocketState
 
 from skywatch import __version__
@@ -24,6 +26,7 @@ from skywatch.config import Settings, get_settings
 from skywatch.ingest.registry import build_sources
 from skywatch.integrity.rules import RulesConfig
 from skywatch.models import EntityKind
+from skywatch.observability import AppMetrics, readiness
 from skywatch.replay.recorder import Recorder
 from skywatch.schemas import Alert, Geofence, GeofenceCreate, HistoryPoint, SourceHealth, Track
 from skywatch.service import ServiceConfig, TrackingService
@@ -79,11 +82,15 @@ def create_app(
     """Build the app. Tests pass a ``service_factory`` and may skip ``start()``."""
     settings = settings or get_settings()
     factory = service_factory or build_service
+    # Per-app registry (not prometheus_client's global one): several apps can
+    # live in one process (tests) without duplicate-registration errors.
+    metrics = AppMetrics(lambda: getattr(app.state, "service", None))
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         service: TrackingService = await factory(settings)
         app.state.service = service
+        metrics.attach(service)
         if start_service:
             await service.start()
         try:
@@ -93,6 +100,7 @@ def create_app(
                 await service.stop()
 
     app = FastAPI(title="SkyWatch", version=__version__, lifespan=lifespan)
+    app.state.metrics = metrics
     origins = [o.strip() for o in settings.cors_origins.split(",") if o.strip()]
     if origins:
         app.add_middleware(
@@ -109,6 +117,15 @@ def create_app(
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:
         return {"status": "ok", "version": __version__}
+
+    @app.get("/readyz")
+    async def readyz(request: Request) -> JSONResponse:
+        ready, details = await readiness(svc(request))
+        return JSONResponse(details, status_code=200 if ready else 503)
+
+    @app.get("/metrics", include_in_schema=False)
+    async def prometheus_metrics() -> Response:
+        return Response(generate_latest(metrics.registry), media_type=CONTENT_TYPE_LATEST)
 
     @app.get("/api/tracks", response_model=list[Track])
     async def list_tracks(request: Request, kind: EntityKind | None = None) -> list[Track]:

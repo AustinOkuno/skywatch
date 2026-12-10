@@ -24,6 +24,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import time
+from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -152,6 +154,10 @@ class TrackingService:
         self._last_obs_by_source: dict[str, Observation] = {}
         self._last_prune: datetime | None = None
         self.alerts_raised = 0
+        # (type, rule or "") -> count; read by the Prometheus collector at scrape time.
+        self.alert_counts: Counter[tuple[str, str]] = Counter()
+        # Optional per-observation processing-time hook (seconds), e.g. a histogram.
+        self.observe_processing: Callable[[float], None] | None = None
         for entry in self._entries:
             if entry.source is not None:
                 self._supervisors[entry.name] = SourceSupervisor(
@@ -193,7 +199,10 @@ class TrackingService:
             except OSError:
                 log.exception("recorder write failed")
         for obs in batch.observations:
+            started = time.perf_counter()
             await self.handle_observation(obs)
+            if self.observe_processing is not None:
+                self.observe_processing(time.perf_counter() - started)
 
     async def handle_observation(self, obs: Observation) -> None:
         result = self.pipeline.process(obs)
@@ -254,6 +263,7 @@ class TrackingService:
         # Persisted (then broadcast) by a background task, so a slow database
         # never stalls ingestion; on DB failure it is broadcast with a negative id.
         self.alerts_raised += 1
+        self.alert_counts[(alert.type, alert.rule or "")] += 1
         self.alert_writer.offer(alert)
 
     def _publish_alert(self, stored: Alert) -> None:
