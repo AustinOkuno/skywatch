@@ -30,7 +30,7 @@ jobs:
       TEST_DATABASE_URL: postgresql+psycopg://skywatch:skywatch@localhost:5432/skywatch_test
       HYPOTHESIS_PROFILE: ci  # derandomized property tests (tests/conftest.py)
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -59,7 +59,7 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -83,7 +83,7 @@ jobs:
   docker:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build images
         run: docker compose build
       - name: Smoke test the full stack (replays the bundled recording)
