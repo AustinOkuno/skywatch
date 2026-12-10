@@ -182,3 +182,16 @@ async def test_start_and_stop_with_replay_source() -> None:
     await svc.stop()
     assert [t.callsign for t in svc.current_tracks()] == ["SWA1"]
     assert len(repo.history) == 1  # writer drained on stop
+
+
+async def test_track_going_stale_inside_fence_raises_lost_alert() -> None:
+    repo = FakeRepo()
+    clock = Clock()
+    svc = make_service(repo, clock)
+    svc.fence_changed(await repo.create_geofence(GeofenceCreate(name="SAT box", polygon=BOX)))
+    for i in range(3):
+        await svc.handle_observation(make_obs(lon=-98.5 + i * 0.001, t=i * 5, speed_mps=10))
+    clock.now = T0 + timedelta(seconds=300)
+    await svc.housekeeping_once()
+    exits = [a for a in repo.alerts if a.type == "geofence_exit"]
+    assert len(exits) == 1 and "lost contact inside SAT box" in exits[0].message

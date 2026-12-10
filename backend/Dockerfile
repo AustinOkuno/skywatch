@@ -5,7 +5,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 
 COPY pyproject.toml ./
 COPY skywatch ./skywatch
-RUN pip install --no-cache-dir .
+RUN pip install --no-cache-dir ".[ml]"
 
 COPY tests/fixtures ./tests/fixtures
 COPY examples ./examples

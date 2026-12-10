@@ -80,49 +80,29 @@ def _cmd_simulate(args: argparse.Namespace) -> int:
 
 
 def _load_sources(names: Sequence[str]) -> list[Source]:
-    """Build live sources via ``skywatch.ingest.registry`` (written separately).
+    """Build live sources with the same registry (and env settings) as the server.
 
-    Accepts either ``build_source(name) -> Source`` or a ``SOURCES``/``REGISTRY``
-    mapping of name -> factory. Raises ``RuntimeError`` with a clear message
-    if the registry is unavailable.
+    Raises ``RuntimeError`` naming every source that can't run (e.g. a missing
+    API key) so the user sees why instead of recording nothing.
     """
-    try:
-        registry: Any = importlib.import_module("skywatch.ingest.registry")
-    except ImportError as exc:
-        raise RuntimeError(
-            "live recording needs skywatch.ingest.registry, which is not available "
-            f"in this build ({exc}). Use 'skywatch simulate' for synthetic data."
-        ) from exc
-    build = getattr(registry, "build_source", None)
-    table = getattr(registry, "SOURCES", None) or getattr(registry, "REGISTRY", None)
-    sources: list[Source] = []
-    for name in names:
-        if callable(build):
-            sources.append(build(name))
-        elif isinstance(table, dict) and name in table:
-            sources.append(table[name]())
-        else:
-            raise RuntimeError(f"skywatch.ingest.registry cannot build source {name!r}")
-    return sources
+    from skywatch.config import Settings
+    from skywatch.ingest.registry import build_sources
+
+    entries = build_sources(Settings(skywatch_sources=",".join(names)))
+    disabled = [f"{e.name}: {e.disabled_reason}" for e in entries if e.source is None]
+    if disabled:
+        raise RuntimeError("cannot record: " + "; ".join(disabled))
+    return [e.source for e in entries if e.source is not None]
 
 
 async def _record(sources: Sequence[Source], recorder: Callable[[RawMessage], Any]) -> None:
-    log = logging.getLogger("skywatch.record")
+    """Record raw messages from every source; reconnects via :class:`SourceSupervisor`."""
+    from skywatch.ingest.supervisor import IngestBatch, SourceSupervisor
 
-    async def pump(src: Source) -> None:
-        backoff = 1.0
-        while True:
-            try:
-                async for msg in src.stream():
-                    await recorder(msg)
-                    backoff = 1.0
-                log.warning("%s: stream ended, reconnecting in %.0fs", src.name, backoff)
-            except Exception as exc:
-                log.warning("%s: %s; reconnecting in %.0fs", src.name, exc, backoff)
-            await asyncio.sleep(backoff)
-            backoff = min(backoff * 2, 60.0)
+    async def sink(batch: IngestBatch) -> None:
+        await recorder(batch.raw)
 
-    await asyncio.gather(*(pump(s) for s in sources))
+    await asyncio.gather(*(SourceSupervisor(src, sink).run() for src in sources))
 
 
 def _register_record(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:

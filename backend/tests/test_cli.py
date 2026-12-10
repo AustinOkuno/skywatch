@@ -50,15 +50,25 @@ def test_recording_info_directory(tmp_path: Path) -> None:
     assert info["messages"] == 10 and len(info["files"]) == 1
 
 
-def test_record_without_registry_fails_clearly(
+def test_record_reports_disabled_sources(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import sys
-
-    monkeypatch.setitem(sys.modules, "skywatch.ingest.registry", None)  # force ImportError
-    rc = main(["record", "--sources", "opensky", "--out-dir", str(tmp_path)])
+    monkeypatch.delenv("AISSTREAM_API_KEY", raising=False)
+    monkeypatch.chdir(tmp_path)  # no .env here
+    rc = main(["record", "--sources", "aisstream,nope", "--out-dir", str(tmp_path)])
     assert rc == 2
-    assert "skywatch.ingest.registry" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "AISSTREAM_API_KEY is not set" in err and "unknown source 'nope'" in err
+
+
+def test_load_sources_builds_real_adapters(monkeypatch: pytest.MonkeyPatch) -> None:
+    from skywatch.cli import _load_sources
+    from skywatch.ingest.opensky import OpenSkySource
+
+    monkeypatch.delenv("OPENSKY_CLIENT_ID", raising=False)
+    monkeypatch.delenv("OPENSKY_CLIENT_SECRET", raising=False)
+    (src,) = _load_sources(["opensky"])
+    assert isinstance(src, OpenSkySource)
 
 
 def test_parser_has_subcommands() -> None:

@@ -266,7 +266,7 @@ class TrackingService:
     async def housekeeping_once(self) -> None:
         now = self.clock()
         for key in self.pipeline.expire(now):
-            for gev in self.geofences.forget_track(key, now):
+            for gev in self.geofences.forget_track(key, now, emit_lost=True):
                 await self._raise(self._geofence_alert(gev))
             self.integrity.forget(key)
             self.broadcaster.publish({"type": "remove", "track_key": key})
