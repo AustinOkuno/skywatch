@@ -7,8 +7,22 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Row, and_, delete, false, func, or_, select, update
-from sqlalchemy.dialects.postgresql import distinct_on
+from sqlalchemy import (
+    Row,
+    Select,
+    Table,
+    and_,
+    bindparam,
+    cast,
+    delete,
+    false,
+    func,
+    literal_column,
+    or_,
+    select,
+    update,
+)
+from sqlalchemy.dialects.postgresql import ARRAY, distinct_on
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 
@@ -79,6 +93,68 @@ def latest_per_track(items: Iterable[Observation]) -> list[Observation]:
         if cur is None or o.observed_at >= cur.observed_at:
             best[o.track_key] = o
     return list(best.values())
+
+
+# Batched writes send one array per column and unnest them server-side
+# (``INSERT .. SELECT * FROM unnest(...)``). Compared with a multi-row VALUES list
+# this keeps the SQL text constant, so it is compiled once by SQLAlchemy and
+# prepared/cached by psycopg instead of being rebuilt for every batch size.
+_UNNEST_COLS = (
+    "track_key",
+    "kind",
+    "entity_id",
+    "source",
+    "callsign",
+    "lat",
+    "lon",
+    "altitude_m",
+    "speed_mps",
+    "heading_deg",
+    "vertical_rate_mps",
+    "on_ground",
+    "observed_at",
+    "received_at",
+)
+
+
+def observation_columns(items: Sequence[Observation]) -> dict[str, list[Any]]:
+    """Column-oriented parameters for the unnest statements (same values as
+    :func:`observation_row`)."""
+    cols: dict[str, list[Any]] = {c: [] for c in _UNNEST_COLS}
+    for o in items:
+        for c, v in observation_row(o).items():
+            cols[c].append(v)
+    return cols
+
+
+def _unnest_select(table: Table) -> Select[Any]:
+    arrays = [cast(bindparam(c), ARRAY(table.c[c].type)) for c in _UNNEST_COLS]
+    return select(literal_column("*")).select_from(func.unnest(*arrays).alias("u"))
+
+
+_INSERT_OBSERVATIONS = (
+    pg_insert(observations)
+    .from_select(list(_UNNEST_COLS), _unnest_select(observations))
+    .on_conflict_do_nothing(constraint="uq_observations_key_time_src")
+    .returning(observations.c.id)
+)
+
+
+def _build_upsert_tracks() -> Any:
+    ins = pg_insert(tracks).from_select(list(_UNNEST_COLS), _unnest_select(tracks))
+    set_: dict[str, Any] = {c: ins.excluded[c] for c in _TRACK_STATE_COLS}
+    # Position-only AIS reports carry no name: keep the last known callsign.
+    set_["callsign"] = func.coalesce(ins.excluded.callsign, tracks.c.callsign)
+    set_["updated_at"] = func.now()
+    return ins.on_conflict_do_update(
+        index_elements=[tracks.c.track_key],
+        set_=set_,
+        # The guard lives in SQL so concurrent/late writers can never regress a track.
+        where=tracks.c.observed_at < ins.excluded.observed_at,
+    ).returning(tracks.c.track_key)
+
+
+_UPSERT_TRACKS = _build_upsert_tracks()
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,17 +238,13 @@ class Repository:
     async def _insert_observations(conn: AsyncConnection, items: Sequence[Observation]) -> int:
         if not items:
             return 0
-        stmt = (
-            pg_insert(observations)
-            .on_conflict_do_nothing(constraint="uq_observations_key_time_src")
-            .returning(observations.c.id)
-        )
-        # executemany + RETURNING → SQLAlchemy "insertmanyvalues" batches this into
-        # multi-row INSERTs; only actually-inserted rows come back.
-        # Sorted so concurrent writers take unique-index locks in one global
-        # order and cannot deadlock each other.
-        ordered = sorted(items, key=lambda o: (o.track_key, o.observed_at, o.source))
-        result = await conn.execute(stmt, [observation_row(o) for o in ordered])
+        # Sorted so concurrent writers take unique-index locks in one global order
+        # and cannot deadlock each other (found by tests/test_properties_store.py).
+        items = sorted(items, key=lambda o: (o.track_key, o.observed_at, o.source))
+        # One statement, one array per column (see _UNNEST_COLS): constant SQL text,
+        # so neither SQLAlchemy nor psycopg re-compiles it per batch size.
+        # RETURNING yields only actually-inserted rows (duplicates are skipped).
+        result = await conn.execute(_INSERT_OBSERVATIONS, observation_columns(items))
         return len(result.all())
 
     @staticmethod
@@ -180,27 +252,11 @@ class Repository:
         # Sorted by key: two concurrent multi-row upserts that lock the same rows
         # in different orders deadlock (found by tests/test_properties_store.py).
         latest = sorted(latest_per_track(items), key=lambda o: o.track_key)
-        rows = [observation_row(o) for o in latest]
-        if not rows:
+        if not latest:
             return 0
-        ins = pg_insert(tracks)
-        set_: dict[str, Any] = {c: ins.excluded[c] for c in _TRACK_STATE_COLS}
-        # Position-only AIS reports carry no name: keep the last known callsign.
-        set_["callsign"] = func.coalesce(ins.excluded.callsign, tracks.c.callsign)
-        set_["updated_at"] = func.now()
-        stmt = (
-            ins.values(rows)
-            .on_conflict_do_update(
-                index_elements=[tracks.c.track_key],
-                set_=set_,
-                # The guard lives in SQL so concurrent/late writers can never regress a track.
-                where=tracks.c.observed_at < ins.excluded.observed_at,
-            )
-            .returning(tracks.c.track_key)
-        )
         # rowcount is unreliable (-1) for multi-row INSERT .. ON CONFLICT under
         # psycopg; RETURNING yields exactly the rows inserted or updated.
-        result = await conn.execute(stmt)
+        result = await conn.execute(_UPSERT_TRACKS, observation_columns(latest))
         return len(result.all())
 
     async def insert_observations(self, items: Sequence[Observation]) -> int:

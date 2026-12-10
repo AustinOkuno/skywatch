@@ -269,6 +269,7 @@ Run from `backend/` so the default relative paths resolve.
 | `skywatch replay-info PATH [--gap 60] [--late 5] [--json]` | Summarise a recording: message counts per source and type, time span, gaps, late messages, duplicates, corrupt/truncated lines. |
 | `skywatch evaluate [--seeds 3] [--minutes 30] [--rules FILE] [--no-ml] [--no-messy] [--out docs/METRICS.md] [--json FILE]` | Run the Track Integrity benchmark (train/validation/test seeds, fault injection, messy-delivery run) and write the markdown report. `docs/METRICS.md` was produced with `--seeds 10`. |
 | `skywatch whatif RECORDING --rules CANDIDATE.json [--baseline BASE.json] [--geofences FENCES.json] [--limit 20] [--json]` | Replay a recording against two rule configs and diff the alerts. |
+| `skywatch bench [--aircraft 300] [--vessels 200] [--minutes 10] [--seed 7] [--db URL] [--out docs/PERFORMANCE.md] [--json FILE]` | Measure parse and service throughput, per-observation and fan-out latency, PostgreSQL write throughput (with `--db`) and memory over a simulated hour. `docs/PERFORMANCE.md` was produced with `--db`. |
 
 Example rule configs: `backend/examples/rules_default.json`, `backend/examples/rules_strict.json`.
 

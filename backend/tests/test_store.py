@@ -257,3 +257,41 @@ async def test_load_current_returns_fresh_tracks_as_observations(repo: Repositor
     new = loaded[1]
     assert new == obs(150, entity_id="new", callsign="NEW1")
     assert new.observed_at.tzinfo is not None
+
+
+async def test_batch_round_trips_every_column_including_all_null(repo: Repository) -> None:
+    """Batches are sent as one array per column; a column that is NULL in every
+    row (or mixed) must still round-trip, and values must stay aligned per row."""
+    sparse = Observation(
+        source="aisstream",
+        kind=EntityKind.VESSEL,
+        entity_id="367000001",
+        observed_at=T0,
+        received_at=T0 + timedelta(seconds=2),
+        lat=29.3,
+        lon=-94.7,
+    )
+    full = Observation(
+        source="sbs",
+        kind=EntityKind.AIRCRAFT,
+        entity_id="abc123",
+        observed_at=T0 + timedelta(seconds=1),
+        received_at=T0 + timedelta(seconds=1, milliseconds=250),
+        lat=29.9,
+        lon=-95.3,
+        altitude_m=1234.5,
+        speed_mps=88.0,
+        heading_deg=271.0,
+        vertical_rate_mps=-3.5,
+        callsign="SWA12",
+        on_ground=False,
+    )
+    assert await repo.write_batch([sparse], [sparse]) == WriteResult(1, 1)
+    assert await repo.write_batch([full, sparse], [full]) == WriteResult(1, 1)
+    tracks = {t.track_key: t for t in await repo.get_tracks(T0, include_stale=True)}
+    v, a = tracks["vessel:367000001"], tracks["aircraft:abc123"]
+    assert (v.altitude_m, v.speed_mps, v.heading_deg, v.callsign) == (None, None, None, None)
+    assert (a.altitude_m, a.speed_mps, a.heading_deg, a.callsign) == (1234.5, 88.0, 271.0, "SWA12")
+    assert a.observed_at == full.observed_at and a.source == "sbs"
+    hist = await repo.get_history("aircraft:abc123", T0)
+    assert [(p.observed_at, p.altitude_m) for p in hist] == [(full.observed_at, 1234.5)]
