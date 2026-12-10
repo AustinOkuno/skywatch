@@ -1,0 +1,209 @@
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+
+import httpx
+import pytest
+
+from skywatch.ingest.base import RawMessage
+from skywatch.ingest.opensky import (
+    OPENSKY_API_URL,
+    OPENSKY_TOKEN_URL,
+    OpenSkyError,
+    OpenSkySource,
+)
+from skywatch.models import EntityKind
+
+FIXTURE = Path(__file__).parent / "fixtures" / "ingest" / "opensky_states.json"
+T0 = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+RECV = datetime(2026, 12, 1, 12, 0, 5, tzinfo=UTC)
+BBOX = (27.0, -100.5, 31.0, -96.0)
+
+
+def load() -> RawMessage:
+    return RawMessage(source="opensky", received_at=RECV, payload=json.loads(FIXTURE.read_text()))
+
+
+def test_parse_fixture() -> None:
+    src = OpenSkySource(BBOX)
+    obs = {o.entity_id: o for o in src.parse(load())}
+    assert set(obs) == {"a1b2c3", "c3d4e5", "d4e5f6"}
+    # short row, string lat, lat 95, no timestamp, non-list row
+    assert src.parse_errors == 5
+
+    a = obs["a1b2c3"]
+    assert a.kind is EntityKind.AIRCRAFT
+    assert a.source == "opensky"
+    assert a.callsign == "SWA1234"
+    assert a.observed_at == T0
+    assert a.received_at == RECV
+    assert (a.lat, a.lon) == (29.53, -98.47)
+    assert a.altitude_m == 3048.0  # baro preferred over geo
+    assert a.speed_mps == 128.6
+    assert a.heading_deg == 271.0
+    assert a.vertical_rate_mps == -2.5
+    assert a.on_ground is False
+
+    c = obs["c3d4e5"]
+    assert c.observed_at == datetime(2026, 12, 1, 11, 59, 58, tzinfo=UTC)  # last_contact
+    assert c.altitude_m == 4500.0  # geo fallback
+    assert c.callsign is None
+
+    d = obs["d4e5f6"]
+    assert d.on_ground is True
+    assert d.altitude_m is None
+
+
+def test_parse_empty_and_garbage() -> None:
+    src = OpenSkySource(BBOX)
+    assert list(src.parse(RawMessage("opensky", RECV, {"time": 1, "states": None}))) == []
+    assert src.parse_errors == 0
+    assert list(src.parse(RawMessage("opensky", RECV, "nope"))) == []
+    assert list(src.parse(RawMessage("opensky", RECV, {"states": 3}))) == []
+    assert src.parse_errors == 2
+
+
+class FakeClock:
+    def __init__(self) -> None:
+        self.t = 1000.0
+        self.sleeps: list[float] = []
+
+    def monotonic(self) -> float:
+        return self.t
+
+    async def sleep(self, s: float) -> None:
+        self.sleeps.append(s)
+
+
+class Server:
+    """httpx.MockTransport handler scripting OpenSky + its token endpoint."""
+
+    def __init__(self, api_responses: list[httpx.Response] | None = None) -> None:
+        self.api_responses = api_responses or []
+        self.token_calls: list[dict[str, str]] = []
+        self.api_calls: list[httpx.Request] = []
+        self.token_seq = 0
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        if str(request.url) == OPENSKY_TOKEN_URL:
+            form = dict(x.split("=", 1) for x in request.content.decode().split("&"))
+            self.token_calls.append(form)
+            self.token_seq += 1
+            return httpx.Response(
+                200, json={"access_token": f"tok{self.token_seq}", "expires_in": 1800}
+            )
+        assert str(request.url).startswith(OPENSKY_API_URL)
+        self.api_calls.append(request)
+        if self.api_responses:
+            return self.api_responses.pop(0)
+        return httpx.Response(200, json={"time": 1, "states": []})
+
+
+def make(
+    server: Server, clock: FakeClock, *, auth: bool = True
+) -> tuple[OpenSkySource, httpx.AsyncClient]:
+    client = httpx.AsyncClient(transport=httpx.MockTransport(server))
+    src = OpenSkySource(
+        BBOX,
+        poll_seconds=15,
+        client_id="id" if auth else "",
+        client_secret="s3cret" if auth else "",
+        client=client,
+        sleep=clock.sleep,
+        monotonic=clock.monotonic,
+        clock=lambda: RECV,
+    )
+    return src, client
+
+
+async def take(src: OpenSkySource, n: int) -> list[RawMessage]:
+    out: list[RawMessage] = []
+    agen = src.stream()
+    async for m in agen:
+        out.append(m)
+        if len(out) == n:
+            break
+    await agen.aclose()  # type: ignore[attr-defined]
+    return out
+
+
+async def test_token_cached_until_expiry() -> None:
+    server, clock = Server(), FakeClock()
+    src, client = make(server, clock)
+    msgs = await take(src, 3)
+    assert len(msgs) == 3
+    assert msgs[0].payload == {"time": 1, "states": []}
+    assert msgs[0].received_at == RECV
+    assert len(server.token_calls) == 1
+    assert server.token_calls[0]["grant_type"] == "client_credentials"
+    assert server.token_calls[0]["client_id"] == "id"
+    req = server.api_calls[0]
+    assert req.headers["Authorization"] == "Bearer tok1"
+    assert req.url.params["lamin"] == "27.0"
+    assert req.url.params["lomax"] == "-96.0"
+    assert clock.sleeps[:2] == [15, 15]
+
+    clock.t += 1800  # past expiry (minus margin)
+    await take(src, 1)
+    assert len(server.token_calls) == 2
+    assert server.api_calls[-1].headers["Authorization"] == "Bearer tok2"
+    await client.aclose()
+
+
+async def test_anonymous_sends_no_token() -> None:
+    server, clock = Server(), FakeClock()
+    src, client = make(server, clock, auth=False)
+    await take(src, 2)
+    assert server.token_calls == []
+    assert "Authorization" not in server.api_calls[0].headers
+    await client.aclose()
+
+
+async def test_429_honors_retry_after_header() -> None:
+    server = Server(
+        [
+            httpx.Response(429, headers={"X-Rate-Limit-Retry-After-Seconds": "37"}),
+            httpx.Response(429),  # header missing -> poll interval
+        ]
+    )
+    clock = FakeClock()
+    src, client = make(server, clock)
+    msgs = await take(src, 1)
+    assert len(msgs) == 1
+    assert clock.sleeps == [37.0, 15.0]
+    assert len(server.api_calls) == 3
+    await client.aclose()
+
+
+async def test_401_refreshes_token_once() -> None:
+    server = Server([httpx.Response(401)])
+    clock = FakeClock()
+    src, client = make(server, clock)
+    await take(src, 1)
+    assert len(server.token_calls) == 2
+    assert server.api_calls[1].headers["Authorization"] == "Bearer tok2"
+    await client.aclose()
+
+
+async def test_server_error_raises_for_supervisor() -> None:
+    server = Server([httpx.Response(503)])
+    clock = FakeClock()
+    src, client = make(server, clock, auth=False)
+    with pytest.raises(httpx.HTTPStatusError):
+        await take(src, 1)
+    await client.aclose()
+
+
+async def test_token_failure_does_not_leak_secret() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, text="bad client s3cret")
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    clock = FakeClock()
+    src = OpenSkySource(
+        BBOX, client_id="id", client_secret="s3cret", client=client, sleep=clock.sleep
+    )
+    with pytest.raises(OpenSkyError) as exc_info:
+        await take(src, 1)
+    assert "s3cret" not in str(exc_info.value)
+    await client.aclose()
