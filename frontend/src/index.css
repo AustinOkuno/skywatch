@@ -561,12 +561,15 @@ input {
   margin: 0;
   padding: 0;
   display: grid;
+  /* minmax(0, ...) so a long nowrap rule name can't widen the column past the sidebar */
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
 }
 .alert {
   --sev: var(--info);
   width: 100%;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   padding: 8px 10px;
   text-align: left;
@@ -614,6 +617,7 @@ input {
 }
 .alert__message {
   line-height: 1.35;
+  overflow-wrap: anywhere;
 }
 .alert__bottom {
   justify-content: space-between;

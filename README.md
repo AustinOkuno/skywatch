@@ -4,6 +4,16 @@
 [![Security](https://github.com/AustinOkuno/skywatch/actions/workflows/security.yml/badge.svg)](https://github.com/AustinOkuno/skywatch/actions/workflows/security.yml)
 [![Backend coverage](https://img.shields.io/badge/backend%20coverage-97%25-brightgreen)](.github/workflows/ci.yml)
 
+**Live demo: https://austinokuno.github.io/skywatch/** (once GitHub Pages is enabled) —
+runs entirely in the browser, no backend or API keys.
+
+![SkyWatch web demo at 16x: aircraft and vessels moving across Texas while geofence and integrity alerts arrive](docs/screenshots/demo.gif)
+
+*The web demo at 16x speed. It replays real backend output: the bundled 20-minute
+recording run through SkyWatch's parsers, pipeline, geofence and integrity engines
+(`skywatch export-demo`), with a few faults injected for demonstration so integrity
+alerts appear. Map tiles were blocked where this was captured; the live demo shows a basemap.*
+
 SkyWatch is a real-time air and maritime tracker for Texas. It ingests aircraft
 positions (OpenSky Network REST, or a local dump1090/readsb SBS-1 feed) and ship
 positions (AIS via aisstream.io), normalises them into one model, cleans up the
@@ -23,10 +33,10 @@ thresholds before deploying them.
 > services yet: the development sandbox could not reach them. Live capture is
 > done with `skywatch record` (see [CLI reference](#cli-reference)).
 
-![SkyWatch replaying the bundled Texas recording: 25 aircraft, 15 vessels, geofence alerts and source health](docs/screenshots/live-replay.png)
+![SkyWatch demo with an aircraft selected: track details, source health, geofences and integrity alerts](docs/screenshots/demo.png)
 
-*The bundled simulated recording replayed as a live feed. The aisstream source shows as
-disabled because no API key is set.*
+*The demo with an aircraft selected: details, source health, the example geofences and
+the alert feed (geofence entries/exits plus integrity alerts on the injected faults).*
 
 ## Features
 
@@ -259,7 +269,32 @@ cd frontend
 npm ci
 npm run dev                  # http://localhost:5173, proxies /api and /ws to :8000
 VITE_MOCK=1 npm run dev      # no backend needed: in-browser mock data
+npm run dev:demo             # no backend needed: replays public/demo/demo.json
 ```
+
+### Web demo (GitHub Pages)
+
+The public demo is the normal frontend with a demo backend that plays
+`frontend/public/demo/demo.json` in the browser (speed 1x/4x/16x, loops; `?speed=16`
+in the URL sets the start speed). That file is real backend output, regenerated with:
+
+```bash
+cd backend
+skywatch export-demo --recording tests/fixtures/texas_sample.jsonl \
+  --geofences examples/geofences_texas.json --out ../frontend/public/demo/demo.json
+```
+
+It feeds the recording through the adapters' parsers and `TrackingService` (in-memory
+store, clock driven by each message's receive time, housekeeping every 2 s) and saves
+every message the WebSocket would push (tracks, removals, alerts, source health),
+plus a few injected faults labelled as such in its metadata (`--no-faults` to skip).
+A backend test fails if the committed file is not a fresh export. Geofences drawn in
+the demo are local to the page and don't raise alerts.
+
+`npm run build:demo` builds it for `/skywatch/`; `.github/workflows/pages.yml`
+deploys it on every push to `main`. **GitHub Pages must be enabled once:**
+Settings → Pages → Source: *GitHub Actions*. Normal builds (`npm run build`, Docker)
+contain neither the demo code nor `demo.json`.
 
 ## Observability
 
@@ -321,6 +356,7 @@ Run from `backend/` so the default relative paths resolve.
 | `skywatch record --sources opensky,aisstream --out-dir DIR [--rotate hour\|none] [--max-mb 64] [--fsync]` | Record live upstream messages to rotating JSONL for later replay. |
 | `skywatch replay-info PATH [--gap 60] [--late 5] [--json]` | Summarise a recording: message counts per source and type, time span, gaps, late messages, duplicates, corrupt/truncated lines. |
 | `skywatch evaluate [--seeds 3] [--minutes 30] [--rules FILE] [--no-ml] [--no-messy] [--out docs/METRICS.md] [--json FILE]` | Run the Track Integrity benchmark (train/validation/test seeds, fault injection, messy-delivery run) and write the markdown report. `docs/METRICS.md` was produced with `--seeds 10`. |
+| `skywatch export-demo --recording FILE --out demo.json [--geofences FENCES.json] [--no-faults] [--seed 7]` | Replay a recording through the live service and write the timeline the web demo plays. |
 | `skywatch whatif RECORDING --rules CANDIDATE.json [--baseline BASE.json] [--geofences FENCES.json] [--limit 20] [--json]` | Replay a recording against two rule configs and diff the alerts. |
 | `skywatch bench [--aircraft 300] [--vessels 200] [--minutes 10] [--seed 7] [--db URL] [--out docs/PERFORMANCE.md] [--json FILE]` | Measure parse and service throughput, per-observation and fan-out latency, PostgreSQL write throughput (with `--db`) and memory over a simulated hour. `docs/PERFORMANCE.md` was produced with `--db`. |
 
@@ -328,17 +364,17 @@ Example rule configs: `backend/examples/rules_default.json`, `backend/examples/r
 
 ## Testing & CI
 
-- **Backend:** 282 pytest tests: unit tests for every adapter (against recorded
+- **Backend:** 288 pytest tests: unit tests for every adapter (against recorded
   fixtures, a mocked HTTP transport, and local WebSocket/TCP servers), pipeline, geofence,
   integrity rules, ML, fault injection, benchmark, what-if, recorder/rebase,
-  writer, service and API. 13 of them need PostgreSQL (`TEST_DATABASE_URL`) and
+  writer, service, API and the demo export. 13 of them need PostgreSQL (`TEST_DATABASE_URL`) and
   skip without it, including an end-to-end test that replays the Texas fixture
   through parsers → pipeline → engines → Postgres.
-- **Frontend:** 49 Vitest + Testing Library tests (API client, live WebSocket
-  state, components, map icons and escaping, formatting).
+- **Frontend:** 59 Vitest + Testing Library tests (API client, live WebSocket
+  state, components, map icons and escaping, formatting, demo playback engine).
 - **CI** (`.github/workflows/ci.yml`, on every PR and push to `main`):
   - backend: `ruff check`, `ruff format --check`, strict `mypy`, `pytest --cov` against a Postgres 16 service container
-  - frontend: `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`
+  - frontend: `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`, `npm run build:demo`
   - `docker compose build`
 
   CI never touches the network beyond package installs.

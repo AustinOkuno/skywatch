@@ -289,7 +289,8 @@ def export_demo(
         "observations": len(observations),
         "note": (
             "Output of the real SkyWatch backend (parsers, pipeline, geofence and "
-            "integrity engines) replaying a recorded Texas feed."
+            "integrity engines) replaying a recorded Texas feed (simulated traffic in "
+            "the real OpenSky / aisstream.io wire formats)."
         ),
     }
     if faults is not None:
