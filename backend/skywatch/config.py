@@ -35,8 +35,15 @@ class Settings(BaseSettings):
 
     skywatch_sources: str = Field(default="replay")
     replay_file: str = "tests/fixtures/texas_sample.jsonl"
-    replay_speed: float = 10.0
+    replay_speed: float = 1.0
     record_dir: str = ""
+
+    # Housekeeping
+    retention_hours: float = 24.0
+    rules_file: str = ""
+    # Created on startup when the database has no geofences yet (demo-friendly).
+    seed_geofences_file: str = "examples/geofences_texas.json"
+    cors_origins: str = "http://localhost:5173"
 
     @property
     def sources(self) -> list[str]:

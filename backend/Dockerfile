@@ -8,6 +8,7 @@ COPY skywatch ./skywatch
 RUN pip install --no-cache-dir .
 
 COPY tests/fixtures ./tests/fixtures
+COPY examples ./examples
 
 EXPOSE 8000
 CMD ["uvicorn", "skywatch.api.app:app", "--host", "0.0.0.0", "--port", "8000"]

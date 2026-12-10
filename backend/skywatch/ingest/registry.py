@@ -13,17 +13,19 @@ otherwise ``replay`` is reported as disabled. Callers can also pass
 from __future__ import annotations
 
 import importlib
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 
 from skywatch.config import Settings
 from skywatch.ingest.aisstream import AisStreamSource
-from skywatch.ingest.base import Source
+from skywatch.ingest.base import RawMessage, Source
 from skywatch.ingest.opensky import OpenSkySource
 from skywatch.ingest.sbs import SbsSource
 from skywatch.ingest.supervisor import SourceHealth
+from skywatch.models import Observation
 
 SourceFactory = Callable[[Settings], Source]
+Parser = Callable[[RawMessage], Iterable[Observation]]
 
 REPLAY_MODULE = "skywatch.replay"
 REPLAY_FACTORY_ATTR = "build_replay_source"
@@ -80,6 +82,24 @@ def _replay(settings: Settings) -> Source:
         raise SourceDisabled(f"{REPLAY_MODULE}.{REPLAY_FACTORY_ATTR} not found")
     source: Source = factory(settings)
     return source
+
+
+# Parsers never use the bbox or credentials; only stream() does.
+_PARSE_ONLY_BBOX = (0.0, 0.0, 0.0, 0.0)
+
+
+def default_parsers() -> dict[str, Parser]:
+    """Fresh, network-free parser per upstream format, keyed by ``RawMessage.source``.
+
+    Used to replay recordings through the same parsing code as live ingestion.
+    Each call returns new adapter instances because some parsers are stateful
+    (AIS ship names, SBS partial messages).
+    """
+    return {
+        "opensky": OpenSkySource(_PARSE_ONLY_BBOX).parse,
+        "aisstream": AisStreamSource("", _PARSE_ONLY_BBOX).parse,
+        "sbs": SbsSource("replay").parse,
+    }
 
 
 BUILTIN_FACTORIES: Mapping[str, SourceFactory] = {
