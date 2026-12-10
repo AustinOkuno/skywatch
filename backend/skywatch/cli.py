@@ -461,6 +461,7 @@ def _cmd_bench(args: argparse.Namespace) -> int:
     if res.memory is not None:
         print(f"memory:  peak {res.memory['peak_mib']:.1f} MiB traced")
     print(f"done in {res.elapsed_s:.1f}s")
+    return 0
 
 
 # --------------------------------------------------------------------------- export-demo

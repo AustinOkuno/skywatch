@@ -186,7 +186,10 @@ async def _run(
     captured: list[tuple[float, dict[str, Any]]] = []
     queue = svc.broadcaster.subscribe()
 
-    def drain() -> None:
+    async def drain() -> None:
+        # Alerts are persisted then published by a background writer in the live
+        # service; flush it so they land at the same replay time.
+        await svc.alert_writer.flush()
         t = (now[0] - start).total_seconds()
         while not queue.empty():
             captured.append((t, queue.get_nowait()))
@@ -224,7 +227,7 @@ async def _run(
         while next_hk <= obs.received_at:
             now[0] = next_hk
             await svc.housekeeping_once()
-            drain()
+            await drain()
             next_hk += hk_step
         now[0] = obs.received_at
         count_raw(now[0])
@@ -232,16 +235,16 @@ async def _run(
             publish_sources()
             next_src = obs.received_at + src_step
         await svc.handle_observation(obs)
-        drain()
+        await drain()
     while next_hk <= end:
         now[0] = next_hk
         await svc.housekeeping_once()
-        drain()
+        await drain()
         next_hk += hk_step
     now[0] = end
     count_raw(end)
     publish_sources()
-    drain()
+    await drain()
     return captured
 
 
