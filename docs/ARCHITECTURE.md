@@ -8,7 +8,7 @@ see [API.md](API.md). For measured detector performance see [METRICS.md](METRICS
 
 | Component | File | Role | I/O? |
 |---|---|---|---|
-| Source adapters | `skywatch/ingest/{opensky,aisstream,sbs}.py`, `skywatch/replay/source.py` | `stream()` raw messages from upstream; `parse()` them into `Observation`s | yes (`stream`), no (`parse`) |
+| Source adapters | `skywatch/ingest/{opensky,aisstream,sbs,beast}.py` (+ `modes.py` decoder), `skywatch/replay/source.py` | `stream()` raw messages from upstream; `parse()` them into `Observation`s | yes (`stream`), no (`parse`) |
 | `SourceSupervisor` | `skywatch/ingest/supervisor.py` | Keeps one source running: reconnect with backoff, health status | yes |
 | Registry | `skywatch/ingest/registry.py` | Builds sources from settings; missing config → `disabled` entry | no |
 | `Recorder` | `skywatch/replay/recorder.py` | Appends raw messages to rotating JSONL | yes (files) |
@@ -35,7 +35,8 @@ input.
 RawMessage(source: str, received_at: datetime, payload: Any)  # payload = exactly what upstream sent
 ```
 
-One OpenSky poll response, one aisstream JSON message, or one SBS CSV line.
+One OpenSky poll response, one aisstream JSON message, one SBS CSV line, or one
+Beast long frame (`{"hex", "signal"}`).
 This is what the recorder writes, so a recording can be re-parsed later by
 newer adapter code.
 
@@ -46,7 +47,7 @@ and validated on construction:
 
 | Field | Notes |
 |---|---|
-| `source` | `opensky`, `aisstream`, `sbs` |
+| `source` | `opensky`, `aisstream`, `sbs`, `beast` |
 | `kind` | `aircraft` or `vessel` |
 | `entity_id` | ICAO24 hex (aircraft) or MMSI (vessel); stripped and lower-cased |
 | `observed_at` | When the position was measured. Must be tz-aware; normalised to UTC |
@@ -77,6 +78,11 @@ one track.
   bounded, TTL-expiring per-aircraft state and emits an observation when a
   position arrives. `observed_at` = line receive time, because SBS timestamps are
   receiver-local with no time zone.
+- **Beast** (dump1090/readsb TCP 30005): binary frames, `0x1A`-escaped. An
+  incremental framer (`BeastParser`) extracts frames; `skywatch/ingest/modes.py`
+  checks CRC-24 and decodes DF17/18 identification, airborne position (CPR) and
+  velocity. Positions resolve from an even/odd pair (≤ 10 s), else locally
+  against the last position or the receiver location. Details: `docs/RTL_SDR.md`.
 - **Replay**: reads a JSONL recording and delegates `parse()` to the real
   adapters' parsers. In the server it loops and rebases every timestamp
   (including those inside payloads) by a whole number of seconds, so the
@@ -228,7 +234,7 @@ Queues and limits:
 | Per-WebSocket-client queue | 1,000 messages | Client is dropped and closed with code 1013 "client too slow"; it reconnects and gets a fresh snapshot |
 | Pipeline track memory | 50,000 tracks, 64 timestamps each | LRU eviction (counted) |
 | Integrity per-track state | 100,000 tracks | LRU eviction |
-| SBS partial state, AIS name cache | bounded, TTL / LRU | eviction |
+| SBS / Beast partial state, AIS name cache | bounded, TTL / LRU | eviction |
 
 The supervisor → service hop has no queue: `handle_batch` is awaited directly.
 The one `await` on that path that can be slow is `insert_alert`, which only

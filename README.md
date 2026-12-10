@@ -108,7 +108,9 @@ Key design decisions:
 - **SBS source for future hardware.** The SBS-1 adapter speaks dump1090/readsb's
   port 30003 format, so a home RTL-SDR receiver can be added by setting
   `SBS_HOST`. It merges partial `MSG` types per aircraft and uses receive time,
-  because SBS timestamps are receiver-local with no time zone.
+  because SBS timestamps are receiver-local with no time zone. The Beast adapter
+  (port 30005) takes raw Mode S frames instead and decodes ADS-B itself
+  (CRC-24, CPR, velocity), see [docs/RTL_SDR.md](docs/RTL_SDR.md).
 
 More detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · API contract:
 [docs/API.md](docs/API.md) · Lessons log: [docs/LESSONS.md](docs/LESSONS.md)
@@ -126,6 +128,7 @@ More detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · API contract:
 | AIS "not available" sentinels (lat 91, lon 181, SOG 102.3, COG 360, heading 511) | Position dropped or field set to `None`; heading falls back to course | `test_ingest_aisstream.py` |
 | SBS timestamps in receiver-local time | Ignored; line receive time (UTC) is used | `test_ingest_sbs.py` |
 | SBS sends callsign, position and velocity in separate messages | Bounded, expiring per-aircraft state merges them | `test_ingest_sbs.py::test_merges_partial_messages`, `test_state_expires_after_ttl` |
+| Beast stream garbage, split reads, `0x1A` escapes, bad CRC | Incremental framer resyncs on the next unescaped `0x1A`; frames failing CRC-24 are counted in `parse_errors` | `test_ingest_beast.py` |
 | Source outage / disconnect | Supervisor reconnects with backoff; `silent_receiver` integrity rule fires when one source goes quiet while others deliver | `test_ingest_supervisor.py`, `test_integrity_rules.py` |
 | Crash while recording | One `write` per line, new file per restart (`"xb"` mode); reader tolerates a truncated final line and counts corrupt lines | `test_recorder.py::test_restart_never_appends_to_truncated_file`, `test_read_small_fixture_tolerates_truncated_and_corrupt` |
 | Database down | Writer retries with backoff, then drops and counts the batch; alerts still reach the map | `test_writer.py`, `test_service.py::test_alert_still_broadcast_when_db_is_down` |
@@ -223,11 +226,12 @@ first start. The API is also exposed directly on http://localhost:8000
 **Live feeds.** Copy `.env.example` to `.env` and set:
 
 ```bash
-SKYWATCH_SOURCES=opensky,aisstream     # any of: opensky, aisstream, sbs, replay
+SKYWATCH_SOURCES=opensky,aisstream     # any of: opensky, aisstream, sbs, beast, replay
 OPENSKY_CLIENT_ID=...                  # optional; anonymous OpenSky works with lower rate limits
 OPENSKY_CLIENT_SECRET=...
 AISSTREAM_API_KEY=...                  # free at https://aisstream.io
 SBS_HOST=192.168.1.50                  # optional dump1090/readsb receiver (port 30003)
+BEAST_HOST=192.168.1.50                # or its raw Beast output (port 30005), see docs/RTL_SDR.md
 RECORD_DIR=/data/recordings            # optional: record every raw message the server receives
 ```
 
