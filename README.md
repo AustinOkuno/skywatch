@@ -1,6 +1,8 @@
 # SkyWatch
 
 [![CI](https://github.com/AustinOkuno/skywatch/actions/workflows/ci.yml/badge.svg)](https://github.com/AustinOkuno/skywatch/actions/workflows/ci.yml)
+[![Security](https://github.com/AustinOkuno/skywatch/actions/workflows/security.yml/badge.svg)](https://github.com/AustinOkuno/skywatch/actions/workflows/security.yml)
+[![Backend coverage](https://img.shields.io/badge/backend%20coverage-97%25-brightgreen)](.github/workflows/ci.yml)
 
 SkyWatch is a real-time air and maritime tracker for Texas. It ingests aircraft
 positions (OpenSky Network REST, or a local dump1090/readsb SBS-1 feed) and ship

@@ -38,6 +38,7 @@ from skywatch.models import EntityKind, Observation
 from skywatch.pipeline import PipelineConfig, TrackPipeline
 from skywatch.replay.recorder import Recorder
 from skywatch.schemas import Alert, Geofence, Track
+from skywatch.store.alert_writer import AlertWriter
 from skywatch.store.repository import AlertCreate, Repository
 from skywatch.store.writer import StoreWriter
 
@@ -143,6 +144,7 @@ class TrackingService:
         self.integrity = IntegrityEngine(self.config.rules)
         self.broadcaster = Broadcaster()
         self.writer = StoreWriter(repo)
+        self.alert_writer = AlertWriter(repo, self._publish_alert, clock=clock)
         self.recorder = recorder
         self._entries = list(sources)
         self._supervisors: dict[str, SourceSupervisor] = {}
@@ -160,7 +162,9 @@ class TrackingService:
     async def start(self) -> None:
         for g in await self.repo.list_geofences():
             self.geofences.upsert_fence(fence_shape(g))
+        await self.warm_start()
         self.writer.start()
+        self.alert_writer.start()
         for name, sup in self._supervisors.items():
             self._tasks.append(asyncio.create_task(sup.run(), name=f"source:{name}"))
         self._tasks.append(asyncio.create_task(self._housekeeping(), name="housekeeping"))
@@ -169,9 +173,14 @@ class TrackingService:
         for t in self._tasks:
             t.cancel()
         for t in self._tasks:
-            with contextlib.suppress(asyncio.CancelledError, Exception):
+            try:
                 await t
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                log.exception("task %s failed", t.get_name())
         self._tasks.clear()
+        await self.alert_writer.stop()
         await self.writer.stop()
         if self.recorder is not None:
             self.recorder.close()
@@ -242,25 +251,29 @@ class TrackingService:
         )
 
     async def _raise(self, alert: AlertCreate) -> None:
+        # Persisted (then broadcast) by a background task, so a slow database
+        # never stalls ingestion; on DB failure it is broadcast with a negative id.
         self.alerts_raised += 1
-        try:
-            stored = await self.repo.insert_alert(alert)
-        except Exception:
-            # The DB being down must not stop live alerts reaching the map.
-            log.exception("failed to persist alert")
-            stored = Alert(
-                id=-self.alerts_raised,
-                type=alert.type,
-                severity=alert.severity,
-                track_key=alert.track_key,
-                geofence_id=alert.geofence_id,
-                rule=alert.rule,
-                message=alert.message,
-                lat=alert.lat,
-                lon=alert.lon,
-                created_at=alert.created_at or self.clock(),
-            )
+        self.alert_writer.offer(alert)
+
+    def _publish_alert(self, stored: Alert) -> None:
         self.broadcaster.publish({"type": "alert", "alert": stored.model_dump(mode="json")})
+
+    # ------------------------------------------------------------------ warm start
+    async def warm_start(self) -> int:
+        """Seed the pipeline and geofence state from non-stale DB tracks, so a
+        restart neither shows an empty map nor re-fires enter alerts for tracks
+        already inside a fence. Emits no alerts. Returns tracks restored."""
+        try:
+            rows = await self.repo.load_current(self.clock())
+        except Exception:
+            log.exception("warm start failed; starting with empty state")
+            return 0
+        self.pipeline.restore(rows)
+        for obs in self.pipeline.current().values():
+            self.geofences.restore(obs)
+        log.info("warm start: restored %d tracks", len(self.pipeline))
+        return len(self.pipeline)
 
     # ------------------------------------------------------------------ housekeeping
     async def housekeeping_once(self) -> None:
@@ -311,6 +324,7 @@ class TrackingService:
         return {
             "pipeline": self.pipeline.stats.as_dict(),
             "writer": self.writer.stats.as_dict(),
+            "alert_writer": self.alert_writer.stats.as_dict(),
             "tracks": len(self.pipeline),
             "alerts_raised": self.alerts_raised,
             "ws_clients": self.broadcaster.client_count,

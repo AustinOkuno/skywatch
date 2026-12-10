@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import math
 from collections import OrderedDict
 from collections.abc import AsyncIterator, Iterable
 from dataclasses import dataclass
@@ -50,7 +51,12 @@ class _AircraftState:
 
 def _num(value: str) -> float | None:
     value = value.strip()
-    return float(value) if value else None
+    if not value:
+        return None
+    f = float(value)
+    if not math.isfinite(f):  # float() accepts "nan"/"inf"; keep them out of merged state
+        raise ValueError(f"non-finite number: {value!r}")
+    return f
 
 
 def _flag(value: str) -> bool | None:

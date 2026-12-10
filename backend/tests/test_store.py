@@ -241,3 +241,19 @@ async def test_store_writer_retries_after_db_failure(repo: Repository, engine: A
     assert await count_observations(engine) == 10
     [t] = await repo.get_tracks(T0 + timedelta(seconds=10))
     assert t.observed_at == T0 + timedelta(seconds=9)
+
+
+async def test_load_current_returns_fresh_tracks_as_observations(repo: Repository) -> None:
+    await repo.write_batch(
+        [],
+        [
+            obs(0, entity_id="old", callsign="OLD1"),  # aircraft, 200 s old: stale
+            obs(150, entity_id="new", callsign="NEW1"),
+            obs(0, entity_id="ship", kind=EntityKind.VESSEL),  # vessel window is 10 min
+        ],
+    )
+    loaded = await repo.load_current(T0 + timedelta(seconds=200))
+    assert [o.track_key for o in loaded] == ["vessel:ship", "aircraft:new"]  # oldest first
+    new = loaded[1]
+    assert new == obs(150, entity_id="new", callsign="NEW1")
+    assert new.observed_at.tzinfo is not None

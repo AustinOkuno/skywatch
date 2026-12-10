@@ -49,3 +49,13 @@ def test_heading_wrapped_and_blank_callsign_cleared() -> None:
     o = obs(heading_deg=370.0, callsign="   ")
     assert o.heading_deg == 10.0
     assert o.callsign is None
+
+
+@pytest.mark.parametrize("field", ["altitude_m", "speed_mps", "heading_deg", "vertical_rate_mps"])
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_non_finite_numbers_rejected(field: str, value: float) -> None:
+    """NaN would reach the WebSocket as bare ``NaN`` (invalid JSON for browsers)."""
+    from tests.traffic_helpers import make_obs
+
+    with pytest.raises(ValidationError):
+        make_obs(**{field: value})

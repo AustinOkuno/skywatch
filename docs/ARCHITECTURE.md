@@ -118,8 +118,7 @@ sequenceDiagram
             Svc->>BC: publish {"type":"track"}
             Svc->>Eng: process(obs)
             Eng-->>Svc: geofence / integrity events
-            Svc->>DB: insert_alert (awaited; on failure still broadcast)
-            Svc->>BC: publish {"type":"alert"}
+            Svc->>DB: AlertWriter.offer (background: insert_alert, then publish {"type":"alert"};<br/>on failure/timeout/full queue publish with a negative id)
         end
     end
     BC-->>UI: JSON messages via per-client queue
@@ -241,7 +240,7 @@ happens when an alert fires.
 |---|---|---|
 | **Source down / unreachable** | Supervisor catches the error, waits with equal-jitter exponential backoff (1 s base, 60 s cap) and reconnects. The failure count resets after 60 s of healthy connection. After 5 consecutive failures the status is `down`, and reconnect attempts continue. Its tracks expire after the stale window and disappear from the map. If other sources are still delivering, `silent_receiver` raises an integrity alert once the silence exceeds 10x the learned cadence (min 60 s) | `/api/sources` status, `reconnects`, `last_error`; `{"type":"source"}` WS message on status change; integrity alert |
 | **Source misconfigured** (missing key, bad bbox) | Registry returns it as `disabled` with the reason; the rest start normally | `disabled` + reason in Sources panel |
-| **DB down at runtime** | Writer retries each batch up to 5 times (0.5 s, 1 s, 2 s, 4 s, 8 s), then drops it and counts `dropped_failed`; meanwhile the queue absorbs up to 50k items, then drops. Alert inserts fail but alerts are still broadcast (with a negative placeholder id). `/api/tracks` and the WebSocket keep working (served from memory). History, alerts and geofence REST endpoints return 500. Prune failures are logged | `/api/stats` writer counters; server logs |
+| **DB down at runtime** | Writer retries each batch up to 5 times (0.5 s, 1 s, 2 s, 4 s, 8 s), then drops it and counts `dropped_failed`; meanwhile the queue absorbs up to 50k items, then drops. Alert inserts run on a background task (5 s timeout); on failure alerts are still broadcast with a negative placeholder id and counted in `alert_writer.failed`. `/api/tracks` and the WebSocket keep working (served from memory). History, alerts and geofence REST endpoints return 500. Prune failures are logged | `/api/stats` `writer` and `alert_writer` counters; server logs |
 | **DB down at startup** | `init_db` fails and the app does not start (no retry loop). In Docker Compose the backend waits for the Postgres healthcheck | container exits / restarts |
 | **Slow WebSocket client** | Its bounded queue fills; it is dropped and closed (1013). Other clients and ingestion are unaffected. The frontend reconnects with backoff and resyncs from `snapshot` | `ws_dropped_clients` in `/api/stats` |
 | **Malformed message** | Adapter `parse()` skips the bad row/message and increments `parse_errors`. If `parse()` itself raises (a bug), the supervisor catches it, counts it and keeps the source running. Out-of-range values fail `Observation` validation and are counted the same way. In recordings, corrupt lines are skipped and counted; a truncated final line is tolerated | `parse_errors` per source; `replay-info` corrupt/truncated counts |
@@ -251,12 +250,13 @@ happens when an alert fires.
 
 ## Known limitations and trade-offs
 
-- **Current state lives in memory.** `/api/tracks` and the WebSocket snapshot
-  come from `TrackPipeline`, not the `tracks` table. After a restart the map is
-  empty until sources deliver again (seconds for AIS/OpenSky). The `tracks`
-  table is kept up to date but is not used to warm the pipeline. Geofence
-  "inside" state is also in memory, so a vessel already inside a fence gets a
-  fresh enter alert after a restart.
+- **Current state lives in memory, warmed from the database.** `/api/tracks`
+  and the WebSocket snapshot come from `TrackPipeline`, not the `tracks` table.
+  On start the service restores non-stale rows of the `tracks` table into the
+  pipeline and the geofence engine (each track confirmed on the side of each
+  fence it is on), emitting no alerts, so a restart neither empties the map nor
+  re-fires enter alerts. Hysteresis progress (a pending crossing) and
+  integrity-rule state are not persisted: they rebuild from the next messages.
 - **Single process.** Pipeline, engines and broadcaster state are per process,
   so running two backend replicas would double-ingest and split WebSocket
   clients. Scaling out would need a shared bus (e.g. Redis/NATS) and a
@@ -270,9 +270,11 @@ happens when an alert fires.
 - **No auth.** Anyone who can reach the API can create or delete geofences.
 - **ML is offline only.** The live service runs the rule engine. The
   IsolationForest detector is used by `skywatch evaluate` and in analysis.
-- **Alert persistence is inline.** `insert_alert` is awaited on the ingest
-  path, so a slow (not down) database delays that source while alerts are
-  firing. Bulk history writes are off the hot path.
+- **Alerts are broadcast after they are saved.** `AlertWriter` inserts each
+  alert on a background task and then broadcasts it, so the WebSocket and
+  `/api/alerts` agree on ids. Ingestion never waits for the database; a slow
+  database delays the alert itself (up to the 5 s insert timeout, then it goes
+  out unsaved with a negative id).
 - **Wall-clock dependence in a few places.** Stale expiry and the
   `/history?minutes=` window use the server clock, so live data needs a correct
   server clock. Replay at `REPLAY_SPEED` ≠ 1 makes the rebased timestamps drift

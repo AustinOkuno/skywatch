@@ -25,21 +25,21 @@ class Settings(BaseSettings):
     opensky_client_id: str = ""
     opensky_client_secret: str = ""
     opensky_bbox: str = "27.0,-100.5,31.0,-96.0"
-    opensky_poll_seconds: float = 15.0
+    opensky_poll_seconds: float = Field(default=15.0, gt=0)
 
     aisstream_api_key: str = ""
     ais_bbox: str = "25.8,-97.6,30.0,-93.5"
 
     sbs_host: str = ""
-    sbs_port: int = 30003
+    sbs_port: int = Field(default=30003, ge=1, le=65535)
 
     skywatch_sources: str = Field(default="replay")
     replay_file: str = "tests/fixtures/texas_sample.jsonl"
-    replay_speed: float = 1.0
+    replay_speed: float = Field(default=1.0, ge=0)
     record_dir: str = ""
 
     # Housekeeping
-    retention_hours: float = 24.0
+    retention_hours: float = Field(default=24.0, gt=0)
     rules_file: str = ""
     # Created on startup when the database has no geofences yet (demo-friendly).
     seed_geofences_file: str = "examples/geofences_texas.json"

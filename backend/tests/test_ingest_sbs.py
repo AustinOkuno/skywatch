@@ -1,4 +1,5 @@
 import asyncio
+import math
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -112,3 +113,13 @@ async def test_stream_idle_timeout() -> None:
         with pytest.raises(TimeoutError):
             async for _ in src.stream():
                 pass
+
+
+def test_nan_field_counts_as_parse_error_and_keeps_state_clean() -> None:
+    """float() accepts "nan": it used to become a NaN altitude in the merged
+    state and then a bare NaN (invalid JSON) on the WebSocket."""
+    src = SbsSource("x")
+    bad = "MSG,3,1,1,ABC123,1,,,,,,nan,,,29.5,-98.4,,,0,0,0,0"
+    assert list(src.parse(raw(bad, T0))) == [] and src.parse_errors == 1
+    (obs,) = src.parse(raw(POS.format(hex="ABC123"), T0 + timedelta(seconds=1)))
+    assert obs.altitude_m is not None and math.isfinite(obs.altitude_m)

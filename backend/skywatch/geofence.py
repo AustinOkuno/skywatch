@@ -121,6 +121,23 @@ class GeofenceEngine:
             if s.inside and fid in self._fences
         ]
 
+    def restore(self, obs: Observation) -> None:
+        """Seed a track as already confirmed on whichever side of each fence its
+        position is (e.g. after a restart), emitting no events. Ignored if the
+        engine already has newer state for the track."""
+        ts = self._tracks.get(obs.track_key)
+        if ts is not None and obs.observed_at <= ts.last_seen:
+            return
+        ts = _TrackState(last_seen=obs.observed_at, last_obs=obs)
+        for fence in self._fences.values():
+            if fence.applies_to(obs.kind):
+                ts.fences[fence.id] = _FenceState(inside=fence.contains(obs.lat, obs.lon))
+        self._tracks[obs.track_key] = ts
+
+    @property
+    def track_count(self) -> int:
+        return len(self._tracks)
+
     def process(self, obs: Observation) -> list[GeofenceEvent]:
         key = obs.track_key
         ts = self._tracks.get(key)

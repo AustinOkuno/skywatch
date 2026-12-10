@@ -32,6 +32,7 @@ async def test_replay_fixture_end_to_end(engine: AsyncEngine) -> None:
         for obs in parsers[msg.source](msg):
             await svc.handle_observation(obs)
     await svc.writer.stop()
+    await svc.alert_writer.flush()
 
     stats = svc.pipeline.stats.as_dict()
     assert stats["duplicate"] > 0 and stats["late"] > 0  # the fixture is deliberately messy

@@ -169,12 +169,18 @@ class Repository:
         )
         # executemany + RETURNING → SQLAlchemy "insertmanyvalues" batches this into
         # multi-row INSERTs; only actually-inserted rows come back.
-        result = await conn.execute(stmt, [observation_row(o) for o in items])
+        # Sorted so concurrent writers take unique-index locks in one global
+        # order and cannot deadlock each other.
+        ordered = sorted(items, key=lambda o: (o.track_key, o.observed_at, o.source))
+        result = await conn.execute(stmt, [observation_row(o) for o in ordered])
         return len(result.all())
 
     @staticmethod
     async def _upsert_tracks(conn: AsyncConnection, items: Sequence[Observation]) -> int:
-        rows = [observation_row(o) for o in latest_per_track(items)]
+        # Sorted by key: two concurrent multi-row upserts that lock the same rows
+        # in different orders deadlock (found by tests/test_properties_store.py).
+        latest = sorted(latest_per_track(items), key=lambda o: o.track_key)
+        rows = [observation_row(o) for o in latest]
         if not rows:
             return 0
         ins = pg_insert(tracks)
@@ -240,6 +246,37 @@ class Repository:
         async with self.engine.connect() as conn:
             rows = (await conn.execute(stmt)).all()
         return [_track_from_row(r, stale=not r.fresh) for r in rows]
+
+    async def load_current(self, now: datetime) -> list[Observation]:
+        """Non-stale current-state rows as observations, for warming the live
+        pipeline after a restart."""
+        fresh = or_(
+            *(
+                and_(tracks.c.kind == k.value, tracks.c.observed_at >= now - self.stale_windows[k])
+                for k in EntityKind
+            )
+        )
+        stmt = select(tracks).where(fresh).order_by(tracks.c.observed_at)
+        async with self.engine.connect() as conn:
+            rows = (await conn.execute(stmt)).all()
+        return [
+            Observation(
+                source=r.source,
+                kind=EntityKind(r.kind),
+                entity_id=r.entity_id,
+                observed_at=r.observed_at,
+                received_at=r.received_at,
+                lat=r.lat,
+                lon=r.lon,
+                altitude_m=r.altitude_m,
+                speed_mps=r.speed_mps,
+                heading_deg=r.heading_deg,
+                vertical_rate_mps=r.vertical_rate_mps,
+                callsign=r.callsign,
+                on_ground=r.on_ground,
+            )
+            for r in rows
+        ]
 
     async def get_history(
         self, track_key: str, since: datetime, until: datetime | None = None
