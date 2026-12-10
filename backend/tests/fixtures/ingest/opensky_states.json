@@ -1,0 +1,14 @@
+{
+  "time": 1796126405,
+  "states": [
+    ["a1b2c3", "SWA1234 ", "United States", 1796126400, 1796126401, -98.47, 29.53, 3048.0, false, 128.6, 271.0, -2.5, null, 3100.0, "1200", false, 0, 1],
+    ["b2c3d4", "AAL55   ", "United States", null, 1796126399, null, null, 9000.0, false, 200.0, 90.0, 0.0, null, 9050.0, null, false, 0, 1],
+    ["c3d4e5", "", "United States", null, 1796126398, -97.0, 30.0, null, false, 150.0, 45.0, null, null, 4500.0, null, false, 0, 1],
+    ["d4e5f6", null, "Mexico", 1796126390, 1796126391, -99.0, 28.0, null, true, 5.0, 180.0, null, null, null, null, false, 0, 1],
+    ["short"],
+    ["e5f6a7", "BAD1", "United States", 1796126400, 1796126400, -98.0, "29.0", 1000.0, false, 100.0, 10.0, 0.0, null, 1000.0, null, false, 0, 1],
+    ["f6a7b8", "BAD2", "United States", 1796126400, 1796126400, -98.0, 95.0, 1000.0, false, 100.0, 10.0, 0.0, null, 1000.0, null, false, 0, 1],
+    ["a7b8c9", "BAD3", "United States", null, null, -98.0, 29.0, 1000.0, false, 100.0, 10.0, 0.0, null, 1000.0, null, false, 0, 1],
+    "not-a-row"
+  ]
+}

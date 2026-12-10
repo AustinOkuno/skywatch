@@ -47,9 +47,11 @@ For `integrity` alerts `rule` names the detector (e.g. `position_jump`).
 Health of each ingestion source.
 ```json
 [{"name": "opensky", "status": "connected", "last_message_at": "2026-12-01T12:00:00Z",
-  "messages_total": 1520, "reconnects": 2, "last_error": null}]
+  "messages_total": 1520, "parse_errors": 3, "reconnects": 2, "last_error": null}]
 ```
 `status` is one of `connected`, `reconnecting`, `down`, `disabled`.
+`parse_errors` counts malformed upstream rows/messages that were skipped. For a
+`disabled` source, `last_error` holds the reason (e.g. `AISSTREAM_API_KEY is not set`).
 
 ## WebSocket `GET /ws/live`
 Server pushes JSON messages; the client sends nothing.
