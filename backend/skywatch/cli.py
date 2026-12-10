@@ -521,8 +521,6 @@ _REGISTRARS: list[Callable[[argparse._SubParsersAction[argparse.ArgumentParser]]
     _register_evaluate,
     _register_whatif,
     _register_bench,
-
-
     _register_export_demo,
 ]
 
