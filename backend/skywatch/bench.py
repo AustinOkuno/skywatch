@@ -44,7 +44,7 @@ from skywatch.ingest.registry import default_parsers
 from skywatch.models import EntityKind, Observation
 from skywatch.pipeline import TrackPipeline
 from skywatch.schemas import GeofenceCreate
-from skywatch.service import Broadcaster, TrackingService
+from skywatch.service import YIELD_EVERY, Broadcaster, TrackingService
 from skywatch.sim import Messiness, SimConfig, SimResult, simulate
 from skywatch.store.memory import MemoryRepository
 from skywatch.store.writer import StoreWriter
@@ -312,13 +312,15 @@ async def drive(
         if on_sample is not None and msg.received_at >= next_sample:
             on_sample((msg.received_at - start).total_seconds(), res.observations)
             next_sample += sample_td
-        for obs in observations:
+        for i, obs in enumerate(observations, start=1):
             t0 = perf()
             if bc is not None:
                 bc.entry_ns = t0
             await handle(obs)
             if record_latency:
                 lat.append(perf() - t0)
+            if i % YIELD_EVERY == 0:
+                await asyncio.sleep(0)  # same cadence as TrackingService.handle_batch
         if bc is not None:
             bc.entry_ns = None
         res.observations += len(observations)

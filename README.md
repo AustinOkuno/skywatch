@@ -364,10 +364,10 @@ Example rule configs: `backend/examples/rules_default.json`, `backend/examples/r
 
 ## Testing & CI
 
-- **Backend:** 288 pytest tests: unit tests for every adapter (against recorded
+- **Backend:** 521 pytest tests (including Hypothesis property-based tests): unit tests for every adapter (against recorded
   fixtures, a mocked HTTP transport, and local WebSocket/TCP servers), pipeline, geofence,
   integrity rules, ML, fault injection, benchmark, what-if, recorder/rebase,
-  writer, service, API and the demo export. 13 of them need PostgreSQL (`TEST_DATABASE_URL`) and
+  writer, service, API, Beast decoder and the demo export. 17 of them need PostgreSQL (`TEST_DATABASE_URL`) and
   skip without it, including an end-to-end test that replays the Texas fixture
   through parsers → pipeline → engines → Postgres.
 - **Frontend:** 59 Vitest + Testing Library tests (API client, live WebSocket

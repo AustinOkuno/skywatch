@@ -48,6 +48,9 @@ log = logging.getLogger(__name__)
 
 Clock = Callable[[], datetime]
 
+#: Observations processed per batch before yielding to the event loop.
+YIELD_EVERY = 50
+
 
 def utc_now() -> datetime:
     return datetime.now(UTC)
@@ -198,11 +201,16 @@ class TrackingService:
                 self.recorder.write(batch.raw)
             except OSError:
                 log.exception("recorder write failed")
-        for obs in batch.observations:
+        for i, obs in enumerate(batch.observations, start=1):
             started = time.perf_counter()
             await self.handle_observation(obs)
             if self.observe_processing is not None:
                 self.observe_processing(time.perf_counter() - started)
+            if i % YIELD_EVERY == 0:
+                # One OpenSky poll can carry ~1,000 states. Without yielding, the
+                # whole poll runs before any WebSocket task gets to send, which
+                # delays every client by tens of milliseconds.
+                await asyncio.sleep(0)
 
     async def handle_observation(self, obs: Observation) -> None:
         result = self.pipeline.process(obs)
