@@ -39,3 +39,12 @@ Frontend (from `frontend/`):
 - One milestone per PR, small and reviewable. Description: what + why, short.
 - Branch `claude/project-thread-s5lld3`; squash-merge once CI is green, then
   reset the branch to the new `main`.
+
+## Parallel agent workflow
+- Split work only along module boundaries already defined in a committed base
+  (models, protocols, API contract). Each agent gets its own git worktree, its own
+  venv, and its own Postgres database; nobody shares an editable install.
+- Agents commit locally; the lead cherry-picks into one PR at a time on the PR branch.
+  `docs/LESSONS.md` uses `merge=union` so parallel lesson rows never conflict.
+- After integrating, run the whole app (replay source + frontend) and screenshot it,
+  and have a reviewer read the end-to-end flow before calling a milestone done.

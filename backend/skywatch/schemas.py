@@ -100,5 +100,6 @@ class SourceHealth(BaseModel):
     status: SourceStatus
     last_message_at: datetime | None = None
     messages_total: int = 0
+    parse_errors: int = 0
     reconnects: int = 0
     last_error: str | None = None

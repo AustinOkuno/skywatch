@@ -53,6 +53,10 @@ Health of each ingestion source.
 `parse_errors` counts malformed upstream rows/messages that were skipped. For a
 `disabled` source, `last_error` holds the reason (e.g. `AISSTREAM_API_KEY is not set`).
 
+### `GET /api/stats`
+Pipeline counters (received / new / updated / late / duplicate / rejected), store
+writer counters, live track count, alerts raised, and WebSocket client count.
+
 ## WebSocket `GET /ws/live`
 Server pushes JSON messages; the client sends nothing.
 - `{"type": "snapshot", "tracks": [Track...]}` — first message after connect.

@@ -32,10 +32,8 @@ from pathlib import Path
 from typing import Any, Literal
 
 from skywatch.geofence import Geofence, GeofenceEngine, GeofenceEvent
-from skywatch.ingest.aisstream import AisStreamSource
 from skywatch.ingest.base import RawMessage
-from skywatch.ingest.opensky import OpenSkySource
-from skywatch.ingest.sbs import SbsSource
+from skywatch.ingest.registry import default_parsers
 from skywatch.integrity.rules import DetailValue, IntegrityEngine, IntegrityEvent, RulesConfig
 from skywatch.models import Observation
 from skywatch.pipeline import PipelineConfig, TrackPipeline
@@ -44,18 +42,6 @@ Parser = Callable[[RawMessage], Iterable[Observation]]
 StreamingDetector = Callable[[Observation], list[IntegrityEvent]]
 MessageSource = Iterable[RawMessage] | Callable[[], Iterable[RawMessage]]
 AlertKind = Literal["integrity", "geofence"]
-
-# Parsers never use the bbox or credentials; only stream() does.
-_DUMMY_BBOX = (0.0, 0.0, 0.0, 0.0)
-
-
-def default_parsers() -> dict[str, Parser]:
-    """Fresh real adapter parsers (no network, dummy settings)."""
-    return {
-        "opensky": OpenSkySource(_DUMMY_BBOX).parse,
-        "aisstream": AisStreamSource("", _DUMMY_BBOX).parse,
-        "sbs": SbsSource("replay").parse,
-    }
 
 
 @dataclass(frozen=True)
