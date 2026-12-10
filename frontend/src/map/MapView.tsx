@@ -39,8 +39,9 @@ export interface MapViewProps {
   now: number;
 }
 
-const TEXAS_CENTER: LatLngTuple = [31.0, -99.3];
-const TEXAS_ZOOM = 6;
+// Framed on the San Antonio–Houston–Corpus Christi triangle where most traffic is.
+const TEXAS_CENTER: LatLngTuple = [29.0, -96.8];
+const TEXAS_ZOOM = 7;
 const TILE_URL = "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png";
 const TILE_ATTRIBUTION =
   '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>';
