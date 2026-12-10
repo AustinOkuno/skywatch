@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi import Path as PathParam
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.websockets import WebSocketState
 
@@ -25,7 +26,7 @@ from skywatch.integrity.rules import RulesConfig
 from skywatch.models import EntityKind
 from skywatch.replay.recorder import Recorder
 from skywatch.schemas import Alert, Geofence, GeofenceCreate, HistoryPoint, SourceHealth, Track
-from skywatch.service import ServiceConfig, TrackingService, utc_now
+from skywatch.service import ServiceConfig, TrackingService
 from skywatch.store import init_db
 from skywatch.store.repository import Repository, make_engine
 
@@ -95,7 +96,10 @@ def create_app(
     origins = [o.strip() for o in settings.cors_origins.split(",") if o.strip()]
     if origins:
         app.add_middleware(
-            CORSMiddleware, allow_origins=origins, allow_methods=["*"], allow_headers=["*"]
+            CORSMiddleware,
+            allow_origins=origins,
+            allow_methods=["GET", "POST", "DELETE"],
+            allow_headers=["Content-Type"],
         )
 
     def svc(request: Request) -> TrackingService:
@@ -113,7 +117,7 @@ def create_app(
     @app.get("/api/tracks/{track_key}/history", response_model=list[HistoryPoint])
     async def track_history(
         request: Request,
-        track_key: str,
+        track_key: Annotated[str, PathParam(min_length=3, max_length=128)],
         minutes: Annotated[float, Query(gt=0, le=24 * 60)] = 30,
     ) -> list[HistoryPoint]:
         service = svc(request)
@@ -150,7 +154,8 @@ def create_app(
 
     @app.get("/api/stats")
     async def stats(request: Request) -> dict[str, Any]:
-        return {"now": utc_now().isoformat(), **svc(request).stats()}
+        service = svc(request)
+        return {"now": service.clock().isoformat(), **service.stats()}
 
     @app.websocket("/ws/live")
     async def live(ws: WebSocket) -> None:

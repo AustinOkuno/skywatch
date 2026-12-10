@@ -101,3 +101,27 @@ async def test_seed_geofences_only_when_empty() -> None:
     assert n >= 3 and len(repo.fences) == n
     assert await seed_geofences(repo, path) == 0  # type: ignore[arg-type]
     assert await seed_geofences(FakeRepo(), "does-not-exist.json") == 0  # type: ignore[arg-type]
+
+
+def test_input_limits(client: TestClient) -> None:
+    long_key = "aircraft:" + "a" * 200
+    assert client.get(f"/api/tracks/{long_key}/history").status_code == 422
+    ring = [[-98.0 + i * 1e-4, 29.0 + (i % 2) * 1e-4] for i in range(1001)]
+    assert client.post("/api/geofences", json={"name": "huge", "polygon": ring}).status_code == 422
+    assert client.get("/api/stats").json()["now"] == T0.isoformat()  # service clock
+
+
+def test_cors_allows_only_methods_the_frontend_uses(svc: TrackingService) -> None:
+    async def factory(_: Settings) -> TrackingService:
+        return svc
+
+    app = create_app(Settings(cors_origins="http://localhost:5173"), factory, start_service=False)
+    with TestClient(app) as c:
+        headers = {"Origin": "http://localhost:5173", "Access-Control-Request-Method": "PUT"}
+        assert c.options("/api/geofences", headers=headers).status_code == 400
+        headers["Access-Control-Request-Method"] = "DELETE"
+        ok = c.options("/api/geofences/1", headers=headers)
+        assert ok.status_code == 200
+        assert ok.headers["access-control-allow-origin"] == "http://localhost:5173"
+        evil = {"Origin": "http://evil.example", "Access-Control-Request-Method": "GET"}
+        assert c.options("/api/tracks", headers=evil).status_code == 400

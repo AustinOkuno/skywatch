@@ -25,7 +25,9 @@ class EntityKind(StrEnum):
 class Observation(BaseModel):
     """One position report about one entity from one source."""
 
-    model_config = ConfigDict(frozen=True)
+    # NaN/inf (e.g. an SBS "nan" field) would serialise as bare ``NaN`` in the
+    # WebSocket JSON, which browsers' JSON.parse rejects: refuse them here.
+    model_config = ConfigDict(frozen=True, allow_inf_nan=False)
 
     source: str = Field(description="Adapter that produced it, e.g. 'opensky', 'aisstream', 'sbs'")
     kind: EntityKind

@@ -12,6 +12,7 @@ from skywatch.models import EntityKind
 AlertType = Literal["geofence_enter", "geofence_exit", "integrity"]
 Severity = Literal["info", "warning", "critical"]
 SourceStatus = Literal["connected", "reconnecting", "down", "disabled"]
+MAX_FENCE_VERTICES = 1000
 
 
 def _utc(v: datetime) -> datetime:
@@ -55,7 +56,11 @@ class GeofenceCreate(BaseModel):
     kinds: list[EntityKind] = Field(default_factory=lambda: list(EntityKind), min_length=1)
     enabled: bool = True
     polygon: list[tuple[float, float]] = Field(
-        min_length=3, description="Ring of [lon, lat] points (GeoJSON order)"
+        min_length=3,
+        # Every enabled fence is tested against every current observation in
+        # Python: cap the cost one API call can add to the ingest path.
+        max_length=MAX_FENCE_VERTICES,
+        description="Ring of [lon, lat] points (GeoJSON order)",
     )
 
     @field_validator("polygon")
