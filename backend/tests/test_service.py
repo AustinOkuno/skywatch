@@ -274,3 +274,26 @@ async def test_evicted_tracks_release_geofence_state() -> None:
         m["track_key"] for m in [q.get_nowait() for _ in range(q.qsize())] if m["type"] == "remove"
     ]
     assert sorted(removed) == [f"aircraft:e{i}" for i in range(8)]
+
+
+async def test_large_batch_yields_to_event_loop() -> None:
+    """A big OpenSky poll must not starve WebSocket sender tasks."""
+    from skywatch.service import YIELD_EVERY
+
+    svc = make_service()
+    q = svc.broadcaster.subscribe()
+    seen_mid_batch: list[int] = []
+
+    async def client() -> None:
+        while True:
+            await q.get()
+            seen_mid_batch.append(len(svc.current_tracks()))
+
+    task = asyncio.create_task(client())
+    await asyncio.sleep(0)
+    n = YIELD_EVERY * 3
+    obs = tuple(make_obs(entity_id=f"a{i:05d}", t=0) for i in range(n))
+    await svc.handle_batch(IngestBatch(RawMessage("test", T0, {}), obs))
+    task.cancel()
+    # The client ran before the batch finished, not only after it.
+    assert seen_mid_batch and min(seen_mid_batch) < n
