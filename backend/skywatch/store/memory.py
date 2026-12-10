@@ -28,6 +28,11 @@ class MemoryRepository:
         self.alerts_written = 0
         self.fail_alerts = False
         self.pruned: list[datetime] = []
+        self.ping_error: Exception | None = None
+
+    async def ping(self, *, within_s: float = 2.0) -> None:
+        if self.ping_error is not None:
+            raise self.ping_error
 
     async def write_batch(
         self, history: Sequence[Observation], current: Sequence[Observation]

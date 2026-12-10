@@ -295,3 +295,19 @@ async def test_batch_round_trips_every_column_including_all_null(repo: Repositor
     assert a.observed_at == full.observed_at and a.source == "sbs"
     hist = await repo.get_history("aircraft:abc123", T0)
     assert [(p.observed_at, p.altitude_m) for p in hist] == [(full.observed_at, 1234.5)]
+
+
+async def test_ping_ok_and_fails_fast_when_unreachable(engine: AsyncEngine) -> None:
+    await Repository(engine).ping()
+    # Nothing listens on port 1: ping must raise (not hang) so /readyz answers 503.
+    from sqlalchemy.ext.asyncio import create_async_engine
+    from sqlalchemy.pool import NullPool
+
+    dead = create_async_engine(
+        "postgresql+psycopg://skywatch:skywatch@127.0.0.1:1/x", poolclass=NullPool
+    )
+    try:
+        with pytest.raises(Exception):  # noqa: B017 - any driver/timeout error
+            await Repository(dead).ping(within_s=1.0)
+    finally:
+        await dead.dispose()

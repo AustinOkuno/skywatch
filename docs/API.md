@@ -60,6 +60,27 @@ Pipeline counters (received / new / updated / late / duplicate / rejected), stor
 writer counters, alert writer counters (queued / persisted / failed / overflow),
 live track count, alerts raised, and WebSocket client count.
 
+### `GET /healthz`
+Liveness: `{"status": "ok", "version": "0.1.0"}` whenever the process is up.
+
+### `GET /readyz`
+Readiness. 200 when every check passes, otherwise 503 with the same body:
+```json
+{"status": "ready",
+ "checks": {
+   "database": {"ok": true},
+   "writer": {"ok": true, "running": true, "stalled_s": 0.0, "queue_depth": 0},
+   "sources": {"ok": true, "enabled": ["opensky", "aisstream"], "not_down": ["opensky"]}}}
+```
+- `database`: `SELECT 1` within 2 s (on failure `error` holds the reason).
+- `writer`: the store-writer task is running and no batch (retries included) has
+  been in flight for 60 s or more.
+- `sources`: at least one enabled (not `disabled`) source is not `down`.
+
+### `GET /metrics`
+Prometheus text exposition format. All metric names start with `skywatch_`; the
+full list is in the README's Observability section.
+
 ## WebSocket `GET /ws/live`
 Server pushes JSON messages; the client sends nothing.
 - `{"type": "snapshot", "tracks": [Track...]}` — first message after connect.

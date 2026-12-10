@@ -13,7 +13,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-from collections.abc import Sequence
+import time
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -67,6 +68,7 @@ class StoreWriter:
         max_retries: int = 5,
         retry_backoff: float = 0.5,
         max_backoff: float = 10.0,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         if max_batch < 1 or max_queue < 1 or max_retries < 0:
             raise ValueError("max_batch/max_queue must be >= 1 and max_retries >= 0")
@@ -80,6 +82,23 @@ class StoreWriter:
         self._queue: asyncio.Queue[WriteItem] = asyncio.Queue(maxsize=max_queue)
         self._stopping = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
+        self._monotonic = monotonic
+        self._batch_started: float | None = None
+        # Optional hook, called with (seconds, ok) after every write_batch attempt
+        # (e.g. a Prometheus histogram). Must not raise.
+        self.on_attempt: Callable[[float, bool], None] | None = None
+
+    @property
+    def running(self) -> bool:
+        """The background drain task exists and has not finished."""
+        return self._task is not None and not self._task.done()
+
+    def stalled_for(self) -> float:
+        """Seconds the batch currently being written (retries included) has been in
+        flight; 0 when idle. A large value means the writer is wedged."""
+        if self._batch_started is None:
+            return 0.0
+        return max(0.0, self._monotonic() - self._batch_started)
 
     @property
     def pending(self) -> int:
@@ -147,11 +166,26 @@ class StoreWriter:
     async def _write(self, batch: list[WriteItem]) -> None:
         history = [i.observation for i in batch]
         current = [i.observation for i in batch if i.update_current]
+        self._batch_started = self._monotonic()
+        try:
+            await self._write_with_retries(batch, history, current)
+        finally:
+            self._batch_started = None
+
+    def _observe(self, started: float, ok: bool) -> None:
+        if self.on_attempt is not None:
+            self.on_attempt(time.perf_counter() - started, ok)
+
+    async def _write_with_retries(
+        self, batch: list[WriteItem], history: list[Observation], current: list[Observation]
+    ) -> None:
         attempt = 0
         while True:
+            started = time.perf_counter()
             try:
                 await self._sink.write_batch(history, current)
             except Exception:  # any DB/driver error: log, count, retry
+                self._observe(started, False)
                 self.stats.errors += 1
                 if attempt >= self.max_retries:
                     self.stats.dropped_failed += len(batch)
@@ -169,6 +203,7 @@ class StoreWriter:
                 )
                 await asyncio.sleep(delay)
             else:
+                self._observe(started, True)
                 self.stats.batches += 1
                 self.stats.written += len(batch)
                 return

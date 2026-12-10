@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -20,6 +21,7 @@ from sqlalchemy import (
     literal_column,
     or_,
     select,
+    text,
     update,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, distinct_on
@@ -232,6 +234,11 @@ class Repository:
     stale_windows: Mapping[EntityKind, timedelta] = field(
         default_factory=lambda: dict(DEFAULT_STALE_WINDOWS)
     )
+
+    async def ping(self, *, within_s: float = 2.0) -> None:
+        """``SELECT 1`` within ``within_s`` seconds; raises if the DB is unreachable."""
+        async with asyncio.timeout(within_s), self.engine.connect() as conn:
+            await conn.execute(text("SELECT 1"))
 
     # -- observations / tracks ----------------------------------------------
     @staticmethod
