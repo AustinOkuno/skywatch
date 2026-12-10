@@ -1,3 +1,342 @@
 # SkyWatch
 
-Real-time aircraft and ship tracker with geofence alerts and track-integrity monitoring.
+[![CI](https://github.com/AustinOkuno/skywatch/actions/workflows/ci.yml/badge.svg)](https://github.com/AustinOkuno/skywatch/actions/workflows/ci.yml)
+
+SkyWatch is a real-time air and maritime tracker for Texas. It ingests aircraft
+positions (OpenSky Network REST, or a local dump1090/readsb SBS-1 feed) and ship
+positions (AIS via aisstream.io), normalises them into one model, cleans up the
+duplicates, late messages and outages that real feeds produce, stores history
+in PostgreSQL, and streams live tracks and alerts to a React map over a WebSocket.
+On top of that sits a **Track Integrity** module: physics-based rules plus an
+IsolationForest model that flag teleports, cloned transponders, spoofed
+formations, impossible kinematics and silent receivers. It is measured against
+seeded fault injection, and you can replay any recording against new rule
+thresholds before deploying them.
+
+> **About the data.** Everything shown and measured here comes from a
+> deterministic traffic simulator (`skywatch simulate`) that writes messages in
+> the exact OpenSky and aisstream.io wire formats. The live OpenSky and
+> aisstream adapters are built and tested against those services' documented
+> formats and recorded fixtures, but they have not been run against the live
+> services yet: the development sandbox could not reach them. Live capture is
+> done with `skywatch record` (see [CLI reference](#cli-reference)).
+
+![SkyWatch replaying the bundled Texas recording: 25 aircraft, 15 vessels, geofence alerts and source health](docs/screenshots/live-replay.png)
+
+*The bundled simulated recording replayed as a live feed. The aisstream source shows as
+disabled because no API key is set.*
+
+## Features
+
+- **Four source adapters, one model.** OpenSky (OAuth2 client credentials or
+  anonymous, honours `429` retry-after), aisstream.io WebSocket, SBS-1 TCP
+  (dump1090/readsb, for an RTL-SDR receiver), and a replay source that plays a
+  recording back as if it were live. Every adapter emits the same `Observation`
+  (UTC timestamps, metres, m/s, degrees).
+- **Messy-data pipeline.** Duplicates (including the same report from two
+  sources), late and out-of-order messages, future timestamps, stale tracks and
+  malformed rows are each handled explicitly and counted (`GET /api/stats`).
+- **Record and replay.** Every raw upstream message can be written to rotating,
+  crash-safe JSONL and replayed later at any speed, with timestamps shifted to "now".
+- **Geofences.** Draw polygons on the map. Enter/exit alerts need two
+  consecutive confirmations, so GPS jitter on a fence line doesn't flood the
+  alert list.
+- **Track Integrity.** Six streaming rules, an IsolationForest detector, seeded
+  fault injection, a reproducible benchmark (`skywatch evaluate`) and a what-if
+  replay (`skywatch whatif`) that diffs alerts between two rule configs.
+- **Live ops map.** React 19 + Leaflet: aircraft and vessel layers, callsign
+  search, track details with history trail, alert feed, per-source health,
+  geofence editor. Reconnects with backoff and resyncs from a snapshot.
+- **Resilience.** Source supervisor with jittered exponential backoff and health
+  status. Batched DB writer with retry. Bounded queues everywhere. The map keeps
+  updating while the database is down.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph Sources
+        OS[OpenSky REST poll]
+        AIS[aisstream.io WebSocket]
+        SBS[dump1090 SBS-1 TCP]
+        RP[Replay JSONL]
+    end
+
+    OS & AIS & SBS & RP --> SUP[SourceSupervisor<br/>backoff + health]
+    SUP -- raw messages --> REC[(Recorder<br/>rotating JSONL)]
+    SUP -- observations --> PIPE[TrackPipeline<br/>dedupe / late / reject]
+    PIPE -- accepted, incl. late --> SW[StoreWriter<br/>batched, retried]
+    SW --> PG[(PostgreSQL)]
+    PIPE -- current only --> GEO[GeofenceEngine]
+    PIPE -- current only --> INT[IntegrityEngine]
+    GEO & INT --> ALR[Alerts]
+    ALR --> PG
+    PIPE -- track updates --> BC[Broadcaster<br/>bounded per-client queues]
+    ALR --> BC
+    BC --> WS["WebSocket /ws/live"] --> UI[React + Leaflet map]
+    PG --> API["REST API /api/*"] --> UI
+```
+
+Key design decisions:
+
+- **Record raw messages, not parsed rows.** The recorder stores exactly what
+  upstream sent (`RawMessage`), so a recording can be re-parsed with newer adapter
+  code and replayed through the same pipeline and engines as live data. The
+  benchmark and the what-if tool both work this way.
+- **Late vs. duplicate is decided in memory and enforced again in SQL.** The
+  pipeline drops repeats of `(track, observed_at)` and keeps late points as
+  history without moving the track. Postgres repeats both checks: a unique
+  constraint with `ON CONFLICT DO NOTHING` for history, and an upsert guarded by
+  `WHERE tracks.observed_at < excluded.observed_at` so a retried or concurrent
+  write can never move a track backwards.
+- **Bounded queues, explicit overflow policy.** The DB writer queue (50k)
+  drops and counts when full, so a dead database can't exhaust memory. Each
+  WebSocket client has its own 1000-message queue, and a client that falls
+  behind is disconnected (close code 1013) and resyncs from a snapshot instead
+  of slowing ingestion.
+- **Supervised sources.** Each source runs under a supervisor with equal-jitter
+  exponential backoff (1 s to 60 s). The failure count resets after 60 s of
+  healthy connection. Status goes `connected` → `reconnecting` → `down` after 5
+  failures. A source with missing credentials shows as `disabled` with the reason
+  instead of crashing startup.
+- **Pure engines, injected clocks.** The pipeline, geofence engine and integrity
+  rules do no I/O and never read the wall clock: time comes from the
+  observations or from a `now` argument. Tests, the benchmark and what-if replay
+  are therefore deterministic (same input, same alerts).
+- **SBS source for future hardware.** The SBS-1 adapter speaks dump1090/readsb's
+  port 30003 format, so a home RTL-SDR receiver can be added by setting
+  `SBS_HOST`. It merges partial `MSG` types per aircraft and uses receive time,
+  because SBS timestamps are receiver-local with no time zone.
+
+More detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · API contract:
+[docs/API.md](docs/API.md) · Lessons log: [docs/LESSONS.md](docs/LESSONS.md)
+
+## Handling messy data
+
+| Problem | How it is handled | Where it is tested |
+|---|---|---|
+| Same report delivered twice, or by two sources | Pipeline keeps the last 64 `observed_at` values per track and drops repeats; the DB unique constraint `(track_key, observed_at, source)` backs this up | `test_pipeline.py::test_exact_duplicate_dropped_even_from_other_source`, `test_store.py::test_insert_on_conflict_dedupe` |
+| Late / out-of-order message | Stored as history and never moves the current position, the map or the alert engines. A straggler can't bring back an expired track | `test_pipeline.py::test_out_of_order_kept_as_history_but_does_not_move_track`, `test_service.py::test_late_and_duplicate_messages_do_not_move_track` |
+| Concurrent or retried writes | Track upsert only applies when strictly newer (guard in SQL); batches collapse to one row per track first | `test_store.py::test_concurrent_writers_cannot_regress_track`, `test_track_upsert_batch_with_repeated_keys` |
+| Timestamp in the future (bad clock) | Rejected if more than 30 s ahead of receive time | `test_pipeline.py::test_future_timestamp_beyond_skew_rejected` |
+| Very old message | Rejected if more than 10 min behind the newest accepted timestamp | `test_pipeline.py::test_message_beyond_horizon_rejected` |
+| Malformed rows / garbage payloads | Parsers never raise; bad rows are skipped and counted in `parse_errors` (shown per source in the UI) | `test_ingest_opensky.py::test_parse_empty_and_garbage`, `test_ingest_aisstream.py`, `test_ingest_supervisor.py::test_parse_and_sink_errors_do_not_kill_source` |
+| AIS "not available" sentinels (lat 91, lon 181, SOG 102.3, COG 360, heading 511) | Position dropped or field set to `None`; heading falls back to course | `test_ingest_aisstream.py` |
+| SBS timestamps in receiver-local time | Ignored; line receive time (UTC) is used | `test_ingest_sbs.py` |
+| SBS sends callsign, position and velocity in separate messages | Bounded, expiring per-aircraft state merges them | `test_ingest_sbs.py::test_merges_partial_messages`, `test_state_expires_after_ttl` |
+| Source outage / disconnect | Supervisor reconnects with backoff; `silent_receiver` integrity rule fires when one source goes quiet while others deliver | `test_ingest_supervisor.py`, `test_integrity_rules.py` |
+| Crash while recording | One `write` per line, new file per restart (`"xb"` mode); reader tolerates a truncated final line and counts corrupt lines | `test_recorder.py::test_restart_never_appends_to_truncated_file`, `test_read_small_fixture_tolerates_truncated_and_corrupt` |
+| Database down | Writer retries with backoff, then drops and counts the batch; alerts still reach the map | `test_writer.py`, `test_service.py::test_alert_still_broadcast_when_db_is_down` |
+| GPS jitter on a geofence edge | Two consecutive observations must agree before enter/exit fires | `test_geofence.py::test_jitter_on_boundary_does_not_spam` |
+| Feed strings in map HTML (XSS) | Callsigns and ship names are escaped before going into Leaflet `divIcon` HTML | `frontend/src/map/icons.test.ts` |
+
+## Track Integrity
+
+**Rules** (`backend/skywatch/integrity/rules.py`, every threshold configurable as JSON):
+
+| Rule | Flags | Severity |
+|---|---|---|
+| `position_jump` | A point that can't be reached from the track's last position at the max speed for its kind (350 m/s aircraft, 30 m/s vessel) | warning |
+| `duplicate_id` | Two objects reporting under one ID. Each track keeps up to 3 position hypotheses ("branches"); points alternating between two live branches mean a cloned transponder | critical |
+| `kinematic_inconsistency` | Reported speed disagrees with distance/time, or impossible acceleration / turn rate | warning |
+| `altitude_implausible` | Altitude outside −500 to 20,000 m, or vertical rate above 50 m/s | warning |
+| `spoofing_cluster` | 3 or more IDs at the same position, speed and heading (neighbours dead-reckoned to the same instant) | critical |
+| `silent_receiver` | A source silent for 10x its learned cadence (min 60 s) while other sources keep delivering | warning |
+
+**ML.** An IsolationForest (`integrity/ml.py`) scores per-step features:
+implied speed, speed ratio, acceleration, turn rate and altitude rate, mostly
+log-scaled (`integrity/features.py`). It also adds an out-of-range term,
+because IsolationForest saturates on points far outside its training range. It
+is trained on fault-free *messy* replays, calibrated on separate seeds for a
+0.1% clean-step false-alarm target, and evaluated on a third set of seeds. The
+ML detector runs offline (benchmark and analysis). The live service runs the
+rules only.
+
+**Fault injection** (`integrity/faults.py`) adds labelled, seeded faults to
+clean simulated traffic: teleports, altitude spikes, wrong reported speed,
+cloned transponders, a 4-ID spoof cluster, and a 5-minute source dropout.
+
+**Headline metrics**, from [docs/METRICS.md](docs/METRICS.md)
+(`skywatch evaluate --seeds 10 --minutes 30`, 10 test seeds, 199.5 simulated
+track-hours, 69,908 observations, 270 injected faults):
+
+| Detector | Recall | Alarm precision | False alarms / 1k clean obs | False alarms / track-hour |
+|---|---:|---:|---:|---:|
+| rules | 1.000 | 1.000 | 0.00 | 0.00 |
+| ml (IsolationForest) | 0.830 | 0.765 | 0.95 | 0.33 |
+| rules + ml | 1.000 | 0.901 | 0.95 | 0.33 |
+
+On messy delivery with no injected faults (1,988 duplicates and 2,179 late
+messages dropped or kept as history, 20 simulated outages), the rules raised 0
+false alarms and detected all 20 outages.
+
+> **Caveat.** This is simulated data, and the rules were debugged against this
+> simulator, so the perfect rule score is an upper bound, not a field result.
+> Real feeds have coverage holes, MLAT positions and odd-but-legal manoeuvres
+> the simulator doesn't produce. The injected faults are mostly gross
+> (km-scale jumps, x0.1 or x3 speeds); slow-drift spoofing is not measured.
+
+**What-if mode.** Replay a recording through the real parsers, pipeline and
+engines twice (built-in rules vs. a candidate config) and diff the alerts
+before you change production thresholds:
+
+```console
+$ cd backend
+$ skywatch whatif tests/fixtures/texas_sample.jsonl --rules examples/rules_strict.json
+replayed 1792 messages -> 3630 observations, 3405 to engines (duplicates 133, late 92, rejected 0)
+
+rule                        baseline  candidate   delta
+kinematic_inconsistency            0         14     +14
+silent_receiver                    2          2      +0
+total                              2         16     +14
+
+common 2, only in candidate 14, only in baseline 0
+
+only in candidate (first 14 of 14):
+  2026-12-01T12:00:40+00:00  kinematic_inconsistency  aircraft:a28abb        Kinematics inconsistent: reported 66 m/s vs implied 24 m/s
+  2026-12-01T12:01:27+00:00  kinematic_inconsistency  aircraft:a270de        Kinematics inconsistent: acceleration 3.0 m/s^2
+  ...
+```
+
+Here the strict config's 2 m/s² aircraft acceleration limit would add 14
+alerts, mostly normal takeoff and landing rolls. That is the kind of change
+you want to catch before it reaches production.
+
+## Quick start
+
+Requires Docker with Compose v2.
+
+```bash
+docker compose up --build
+# open http://localhost:8080
+```
+
+No API keys needed: by default the backend replays the bundled simulated
+recording (`backend/tests/fixtures/texas_sample.jsonl`, 20 minutes, looped and
+shifted to the current time). Four example geofences (Port of Corpus Christi,
+Houston Ship Channel, San Antonio Intl, Galveston anchorage) are created on
+first start. The API is also exposed directly on http://localhost:8000
+(e.g. `/api/tracks`, `/api/stats`, `/healthz`).
+
+**Live feeds.** Copy `.env.example` to `.env` and set:
+
+```bash
+SKYWATCH_SOURCES=opensky,aisstream     # any of: opensky, aisstream, sbs, replay
+OPENSKY_CLIENT_ID=...                  # optional; anonymous OpenSky works with lower rate limits
+OPENSKY_CLIENT_SECRET=...
+AISSTREAM_API_KEY=...                  # free at https://aisstream.io
+SBS_HOST=192.168.1.50                  # optional dump1090/readsb receiver (port 30003)
+RECORD_DIR=/data/recordings            # optional: record every raw message the server receives
+```
+
+A source with missing settings shows as `disabled` with the reason in the
+Sources panel instead of stopping the server.
+
+### Local development
+
+Backend (Python 3.11+, needs a PostgreSQL 16 instance; `docker compose up db`
+works but does not publish port 5432, so add `ports: ["5432:5432"]` or use a
+local Postgres):
+
+```bash
+cd backend
+python -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev,ml]"
+export DATABASE_URL=postgresql+psycopg://skywatch:skywatch@localhost:5432/skywatch
+uvicorn skywatch.api.app:app --reload          # http://localhost:8000
+```
+
+Frontend (Node 22):
+
+```bash
+cd frontend
+npm ci
+npm run dev                  # http://localhost:5173, proxies /api and /ws to :8000
+VITE_MOCK=1 npm run dev      # no backend needed: in-browser mock data
+```
+
+## CLI reference
+
+Installed as `skywatch` by `pip install -e backend` (or run `python -m skywatch.cli`).
+Run from `backend/` so the default relative paths resolve.
+
+| Command | What it does |
+|---|---|
+| `skywatch simulate --out FILE [--minutes 30] [--seed 42] [--aircraft 25] [--vessels 15] [--messy] [--truth TRUTH.jsonl]` | Generate a deterministic Texas traffic recording in real OpenSky/aisstream wire formats. `--messy` adds duplicates, late delivery, drops and source outages. |
+| `skywatch record --sources opensky,aisstream --out-dir DIR [--rotate hour\|none] [--max-mb 64] [--fsync]` | Record live upstream messages to rotating JSONL for later replay. |
+| `skywatch replay-info PATH [--gap 60] [--late 5] [--json]` | Summarise a recording: message counts per source and type, time span, gaps, late messages, duplicates, corrupt/truncated lines. |
+| `skywatch evaluate [--seeds 3] [--minutes 30] [--rules FILE] [--no-ml] [--no-messy] [--out docs/METRICS.md] [--json FILE]` | Run the Track Integrity benchmark (train/validation/test seeds, fault injection, messy-delivery run) and write the markdown report. `docs/METRICS.md` was produced with `--seeds 10`. |
+| `skywatch whatif RECORDING --rules CANDIDATE.json [--baseline BASE.json] [--geofences FENCES.json] [--limit 20] [--json]` | Replay a recording against two rule configs and diff the alerts. |
+
+Example rule configs: `backend/examples/rules_default.json`, `backend/examples/rules_strict.json`.
+
+## Testing & CI
+
+- **Backend:** 282 pytest tests: unit tests for every adapter (against recorded
+  fixtures, a mocked HTTP transport, and local WebSocket/TCP servers), pipeline, geofence,
+  integrity rules, ML, fault injection, benchmark, what-if, recorder/rebase,
+  writer, service and API. 13 of them need PostgreSQL (`TEST_DATABASE_URL`) and
+  skip without it, including an end-to-end test that replays the Texas fixture
+  through parsers → pipeline → engines → Postgres.
+- **Frontend:** 49 Vitest + Testing Library tests (API client, live WebSocket
+  state, components, map icons and escaping, formatting).
+- **CI** (`.github/workflows/ci.yml`, on every PR and push to `main`):
+  - backend: `ruff check`, `ruff format --check`, strict `mypy`, `pytest --cov` against a Postgres 16 service container
+  - frontend: `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`
+  - `docker compose build`
+
+  CI never touches the network beyond package installs.
+
+```bash
+cd backend  && ruff check . && ruff format --check . && mypy skywatch && pytest
+cd frontend && npm run lint && npm run typecheck && npm test && npm run build
+```
+
+## Project layout
+
+```
+skywatch/
+├── backend/
+│   ├── skywatch/
+│   │   ├── models.py          # Observation: the one normalised model
+│   │   ├── pipeline.py        # dedupe / late / reject / stale (pure)
+│   │   ├── geofence.py        # enter/exit with hysteresis (pure)
+│   │   ├── service.py         # wires sources → pipeline → store/alerts → WebSocket
+│   │   ├── api/app.py         # FastAPI REST + /ws/live
+│   │   ├── ingest/            # opensky, aisstream, sbs adapters; supervisor; registry
+│   │   ├── store/             # SQLAlchemy Core tables, repository, batched writer
+│   │   ├── replay/            # recorder, replay source, timestamp rebase
+│   │   ├── integrity/         # rules, features, ml, faults, evaluate, benchmark, whatif
+│   │   ├── sim.py             # deterministic Texas traffic simulator
+│   │   ├── cli.py             # skywatch CLI
+│   │   └── config.py          # settings from env / .env
+│   ├── examples/              # geofences + rule configs
+│   └── tests/                 # pytest suite + recorded fixtures
+├── frontend/src/
+│   ├── api/                   # REST client, WebSocket live-state store, shared types
+│   ├── map/                   # Leaflet map, icons, Texas reference layer
+│   ├── components/            # panels: filters, sources, geofences, alerts, track details
+│   ├── hooks/                 # useGeofences, useTrackHistory, useNow
+│   └── mock/                  # VITE_MOCK=1 in-browser backend
+├── docs/                      # ARCHITECTURE, API, METRICS, LESSONS, RESUME, screenshots
+├── docker-compose.yml         # db + backend + nginx-served frontend
+└── .github/workflows/ci.yml
+```
+
+## Roadmap
+
+- **Home-lab ADS-B:** RTL-SDR + readsb on a Raspberry Pi feeding the existing
+  SBS source, then a real recording to re-run the integrity benchmark on
+  non-simulated data.
+- **Live-feed validation:** capture OpenSky and aisstream sessions with
+  `skywatch record` and add them as regression fixtures.
+- **Alembic migrations** instead of `create_all` at startup.
+- **PostGIS** for geofence and history queries instead of Python point-in-polygon.
+- **Auth** on geofence create/delete and the WebSocket.
+- **Run the ML detector live** (currently offline only), with model versioning.
+- Warm the in-memory current state from the `tracks` table on restart.
+- Metrics export (Prometheus) for the pipeline and writer counters.
+
+## License
+
+[MIT](LICENSE) © 2026 Austin Okuno
