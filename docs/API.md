@@ -18,7 +18,8 @@ Current state of every live track (last seen within the stale window).
 ```
 
 ### `GET /api/tracks/{track_key}/history?minutes=30`
-Ordered (oldest first) points for one track.
+Ordered (oldest first) points for one track. `track_key` is 3-128 characters
+and `minutes` is in (0, 1440]; anything else is 422.
 ```json
 [{"lat": 29.5, "lon": -98.4, "altitude_m": 3000.0, "speed_mps": 128.0,
   "heading_deg": 270.0, "observed_at": "2026-12-01T11:59:45Z"}]
@@ -30,6 +31,7 @@ Ordered (oldest first) points for one track.
  "polygon": [[-97.40, 27.80], [-97.30, 27.80], [-97.30, 27.85], [-97.40, 27.85]]}
 ```
 `POST` takes the same body without `id`; returns the created object (201).
+Polygons have 3-1000 vertices.
 
 ### `GET /api/alerts?limit=100`
 Newest first.
@@ -55,7 +57,8 @@ Health of each ingestion source.
 
 ### `GET /api/stats`
 Pipeline counters (received / new / updated / late / duplicate / rejected), store
-writer counters, live track count, alerts raised, and WebSocket client count.
+writer counters, alert writer counters (queued / persisted / failed / overflow),
+live track count, alerts raised, and WebSocket client count.
 
 ## WebSocket `GET /ws/live`
 Server pushes JSON messages; the client sends nothing.
