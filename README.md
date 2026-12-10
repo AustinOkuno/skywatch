@@ -218,7 +218,7 @@ recording (`backend/tests/fixtures/texas_sample.jsonl`, 20 minutes, looped and
 shifted to the current time). Four example geofences (Port of Corpus Christi,
 Houston Ship Channel, San Antonio Intl, Galveston anchorage) are created on
 first start. The API is also exposed directly on http://localhost:8000
-(e.g. `/api/tracks`, `/api/stats`, `/healthz`).
+(e.g. `/api/tracks`, `/api/stats`, `/healthz`, `/readyz`, `/metrics`).
 
 **Live feeds.** Copy `.env.example` to `.env` and set:
 
@@ -256,6 +256,55 @@ npm ci
 npm run dev                  # http://localhost:5173, proxies /api and /ws to :8000
 VITE_MOCK=1 npm run dev      # no backend needed: in-browser mock data
 ```
+
+## Observability
+
+The backend exposes Prometheus metrics at `GET /metrics` (all prefixed
+`skywatch_`) and two probes:
+
+- `GET /healthz` — liveness: the process answers. Used by the Docker
+  `HEALTHCHECK` and Compose healthcheck (the frontend waits for it).
+- `GET /readyz` — readiness: 200 when the database answers `SELECT 1` within
+  2 s, the store writer is running and not stuck on one batch for 60 s, and at
+  least one enabled source is not `down`; otherwise 503. The JSON body says which
+  check failed.
+
+Optional Prometheus + Grafana stack:
+
+```bash
+docker compose --profile observability up --build
+# Grafana    http://localhost:3000  (SkyWatch dashboard is the home page)
+# Prometheus http://localhost:9090
+```
+
+Grafana allows anonymous read-only viewing; the admin password is
+`GRAFANA_ADMIN_PASSWORD` (default `admin`). This setup is meant for local use
+only. The provisioned dashboard (`ops/grafana/dashboards/skywatch.json`) shows
+ingest rate per source, pipeline outcomes, live tracks by kind, source status and
+last-message age, writer queue/errors/drops, DB batch latency, alert rate by
+type/rule, per-observation processing latency (p50/p95/p99) and WebSocket clients.
+
+| Metric | Type | Labels |
+|---|---|---|
+| `skywatch_source_messages_total`, `_parse_errors_total`, `_reconnects_total` | counter | `source` |
+| `skywatch_source_status` (1 = current status) | gauge | `source`, `status` |
+| `skywatch_source_last_message_age_seconds` | gauge | `source` |
+| `skywatch_pipeline_received_total` | counter | |
+| `skywatch_pipeline_outcomes_total` | counter | `outcome` (new, updated, late, duplicate, rejected_future, rejected_too_old) |
+| `skywatch_tracks_expired_total`, `skywatch_tracks_evicted_total` | counter | |
+| `skywatch_live_tracks` | gauge | `kind` |
+| `skywatch_writer_queue_depth`, `skywatch_writer_stalled_seconds` | gauge | |
+| `skywatch_writer_enqueued_total`, `_rows_written_total`, `_batches_total`, `_errors_total`, `_retries_total` | counter | |
+| `skywatch_writer_dropped_total` | counter | `reason` (queue_full, failed) |
+| `skywatch_db_batch_write_seconds` | histogram | `outcome` (ok, error) |
+| `skywatch_alerts_total` | counter | `type`, `rule` (empty for geofence alerts) |
+| `skywatch_observation_processing_seconds` | histogram | |
+| `skywatch_ws_clients` | gauge | |
+| `skywatch_ws_dropped_clients_total` | counter | |
+
+Most values are read from the service's existing counters when Prometheus
+scrapes (a custom collector), so `/metrics` and `/api/stats` always agree. Each
+app instance has its own registry.
 
 ## CLI reference
 
@@ -305,7 +354,8 @@ skywatch/
 │   │   ├── pipeline.py        # dedupe / late / reject / stale (pure)
 │   │   ├── geofence.py        # enter/exit with hysteresis (pure)
 │   │   ├── service.py         # wires sources → pipeline → store/alerts → WebSocket
-│   │   ├── api/app.py         # FastAPI REST + /ws/live
+│   │   ├── api/app.py         # FastAPI REST + /ws/live + /healthz, /readyz, /metrics
+│   │   ├── observability.py   # Prometheus collector/histograms, readiness checks
 │   │   ├── ingest/            # opensky, aisstream, sbs adapters; supervisor; registry
 │   │   ├── store/             # SQLAlchemy Core tables, repository, batched writer
 │   │   ├── replay/            # recorder, replay source, timestamp rebase
@@ -321,8 +371,9 @@ skywatch/
 │   ├── components/            # panels: filters, sources, geofences, alerts, track details
 │   ├── hooks/                 # useGeofences, useTrackHistory, useNow
 │   └── mock/                  # VITE_MOCK=1 in-browser backend
+├── ops/                       # Prometheus config, Grafana provisioning + dashboard
 ├── docs/                      # ARCHITECTURE, API, METRICS, LESSONS, RESUME, screenshots
-├── docker-compose.yml         # db + backend + nginx-served frontend
+├── docker-compose.yml         # db + backend + frontend; `observability` profile: Prometheus + Grafana
 └── .github/workflows/ci.yml
 ```
 
@@ -338,7 +389,6 @@ skywatch/
 - **Auth** on geofence create/delete and the WebSocket.
 - **Run the ML detector live** (currently offline only), with model versioning.
 - Warm the in-memory current state from the `tracks` table on restart.
-- Metrics export (Prometheus) for the pipeline and writer counters.
 
 ## License
 
