@@ -78,6 +78,7 @@ jobs:
               console.log(`### Frontend coverage: ${t.lines.pct}% lines, ${t.branches.pct}% branches`)' >> "$GITHUB_STEP_SUMMARY"
           fi
       - run: npm run build
+      - run: npm run build:demo
 
   docker:
     runs-on: ubuntu-latest
