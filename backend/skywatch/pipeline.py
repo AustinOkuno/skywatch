@@ -211,6 +211,13 @@ class TrackPipeline:
         self.stats.expired += len(gone)
 
         forget_before = now - max(self.config.horizon, *windows.values())
+        # Forgetting is only safe once every straggler for the track would be
+        # rejected as too old anyway, i.e. its latest is behind watermark - horizon.
+        # The watermark (data time) can lag ``now`` (quiet feeds, replay speed != 1);
+        # judging by wall clock alone let a late straggler resurrect a track at an
+        # older position than it had already shown.
+        if self._watermark is not None:
+            forget_before = min(forget_before, self._watermark - self.config.horizon)
         for key in [k for k, m in self._memory.items() if m.latest < forget_before]:
             if key not in self._current:
                 del self._memory[key]

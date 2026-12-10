@@ -171,7 +171,23 @@ def test_expire_forgets_old_memory() -> None:
     for i in range(100):
         p.process(obs(0, entity_id=f"e{i}"))
     p.expire(T0 + timedelta(hours=1))
-    assert p.remembered_tracks == 0 and len(p) == 0
+    # Stale tracks leave current state at once, but their dedupe memory is kept
+    # while a straggler could still pass the horizon check (watermark is still 0).
+    assert len(p) == 0 and p.remembered_tracks == 100
+    p.process(obs(3600, entity_id="fresh"))  # data time moves on
+    p.expire(T0 + timedelta(hours=1))
+    assert p.remembered_tracks == 1 and len(p) == 1
+
+
+def test_straggler_after_quiet_period_cannot_regress_track() -> None:
+    """Found by hypothesis: the wall clock ran >10 min ahead of the data, expiry
+    forgot the track's memory, and a 1 s-old straggler came back as NEW."""
+    p = TrackPipeline()
+    p.process(obs(2, entity_id="a"))
+    p.expire(T0 + timedelta(seconds=2 + 601))
+    assert len(p) == 0
+    r = p.process(obs(1, entity_id="a"))
+    assert r.outcome == Outcome.LATE and len(p) == 0
 
 
 def test_stats_as_dict_and_config_validation() -> None:

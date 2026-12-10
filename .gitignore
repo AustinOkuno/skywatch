@@ -8,6 +8,8 @@ venv/
 .mypy_cache/
 *.egg-info/
 .coverage
+coverage.xml
+.hypothesis/
 htmlcov/
 
 # Node
