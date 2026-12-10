@@ -10,7 +10,7 @@ A small reference model states what *should* happen; the pipeline must agree.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from hypothesis import given
 from hypothesis import strategies as st
@@ -70,9 +70,9 @@ class Reference:
 
     def __init__(self, cfg: PipelineConfig) -> None:
         self.cfg = cfg
-        self.accepted: set[tuple[str, object]] = set()
+        self.accepted: set[tuple[str, datetime]] = set()
         self.latest: dict[str, Observation] = {}
-        self.watermark = None
+        self.watermark: datetime | None = None
 
     def expect(self, o: Observation) -> Outcome:
         if o.observed_at - o.received_at > self.cfg.future_skew:
@@ -99,8 +99,8 @@ CFG = PipelineConfig(horizon=timedelta(seconds=90), dedupe_window=1000, max_trac
 def test_pipeline_matches_reference_under_any_interleaving(stream: list[Delivery]) -> None:
     pipe = TrackPipeline(CFG)
     ref = Reference(CFG)
-    accepted: list[tuple[str, object]] = []
-    seen_current: dict[str, object] = {}
+    accepted: list[tuple[str, datetime]] = []
+    seen_current: dict[str, datetime] = {}
     for d in stream:
         expected = ref.expect(d.obs)
         result = pipe.process(d.obs)
@@ -110,7 +110,7 @@ def test_pipeline_matches_reference_under_any_interleaving(stream: list[Delivery
         # Current position never regresses for any track.
         for key, cur in pipe.current().items():
             prev = seen_current.get(key)
-            assert prev is None or cur.observed_at >= prev  # type: ignore[operator]
+            assert prev is None or cur.observed_at >= prev
             seen_current[key] = cur.observed_at
 
     # Each distinct (track, observed_at) accepted at most once; duplicates never.
@@ -154,12 +154,12 @@ def test_expiry_never_lets_a_straggler_regress_a_track(
     position older than one it already showed. ``clock_lead`` lets the wall
     clock run ahead of the data (all feeds quiet for a while)."""
     pipe = TrackPipeline(PipelineConfig(horizon=timedelta(seconds=90)))
-    shown: dict[str, object] = {}
+    shown: dict[str, datetime] = {}
     for i, d in enumerate(stream):
         if i % expire_every == 0:
             pipe.expire(T0 + timedelta(seconds=d.deliver_at + clock_lead))
         result = pipe.process(d.obs)
         if result.is_current:
             prev = shown.get(d.obs.track_key)
-            assert prev is None or d.obs.observed_at > prev  # type: ignore[operator]
+            assert prev is None or d.obs.observed_at > prev
             shown[d.obs.track_key] = d.obs.observed_at

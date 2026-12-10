@@ -169,12 +169,18 @@ class Repository:
         )
         # executemany + RETURNING → SQLAlchemy "insertmanyvalues" batches this into
         # multi-row INSERTs; only actually-inserted rows come back.
-        result = await conn.execute(stmt, [observation_row(o) for o in items])
+        # Sorted so concurrent writers take unique-index locks in one global
+        # order and cannot deadlock each other.
+        ordered = sorted(items, key=lambda o: (o.track_key, o.observed_at, o.source))
+        result = await conn.execute(stmt, [observation_row(o) for o in ordered])
         return len(result.all())
 
     @staticmethod
     async def _upsert_tracks(conn: AsyncConnection, items: Sequence[Observation]) -> int:
-        rows = [observation_row(o) for o in latest_per_track(items)]
+        # Sorted by key: two concurrent multi-row upserts that lock the same rows
+        # in different orders deadlock (found by tests/test_properties_store.py).
+        latest = sorted(latest_per_track(items), key=lambda o: o.track_key)
+        rows = [observation_row(o) for o in latest]
         if not rows:
             return 0
         ins = pg_insert(tracks)
