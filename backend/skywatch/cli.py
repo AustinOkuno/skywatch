@@ -390,6 +390,80 @@ def _cmd_whatif(args: argparse.Namespace) -> int:
     return 0
 
 
+# --------------------------------------------------------------------------- bench
+
+
+def _register_bench(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    p = sub.add_parser("bench", help="measure throughput, latency and memory on simulated traffic")
+    p.add_argument("--aircraft", type=int, default=300)
+    p.add_argument("--vessels", type=int, default=200)
+    p.add_argument("--minutes", type=float, default=10.0, help="simulated minutes per pass")
+    p.add_argument("--seed", type=int, default=7)
+    p.add_argument("--repeats", type=int, default=3, help="timed passes (median reported)")
+    p.add_argument("--warmup", type=int, default=1, help="untimed passes first")
+    p.add_argument("--subscribers", type=int, default=50, help="WebSocket-style client queues")
+    p.add_argument(
+        "--memory-minutes", type=float, default=60.0, help="simulated minutes for memory (0: skip)"
+    )
+    p.add_argument("--db", default=None, help="PostgreSQL URL for the database stages")
+    p.add_argument("--out", type=Path, default=None, help="write a markdown report here")
+    p.add_argument("--json", type=Path, default=None, help="write raw results as JSON here")
+    p.set_defaults(func=_cmd_bench)
+
+
+def _cmd_bench(args: argparse.Namespace) -> int:
+    from skywatch.bench import BenchConfig, render_report, run_bench, write_report
+
+    try:
+        cfg = BenchConfig(
+            aircraft=args.aircraft,
+            vessels=args.vessels,
+            minutes=args.minutes,
+            seed=args.seed,
+            repeats=args.repeats,
+            warmup=args.warmup,
+            subscribers=args.subscribers,
+            memory_minutes=args.memory_minutes,
+            db_url=args.db,
+        )
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    res = run_bench(cfg, progress=lambda m: print(f"... {m}", file=sys.stderr))
+    command = (
+        f"skywatch bench --aircraft {cfg.aircraft} --vessels {cfg.vessels} "
+        f"--minutes {cfg.minutes:g} --seed {cfg.seed}"
+    )
+    if cfg.db_url:
+        command += " --db <url>"
+    if args.out is not None:
+        write_report(args.out, render_report(res, command))
+    if args.json is not None:
+        args.json.parent.mkdir(parents=True, exist_ok=True)
+        args.json.write_text(json.dumps(res.to_dict(), indent=2, default=str) + "\n")
+    svc = res.service
+    print(f"parse:   {res.parse['observations_per_s']:,.0f} obs/s")
+    print(
+        f"service: {svc['observations_per_s']:,.0f} obs/s  handle p50/p95/p99 "
+        f"{svc['handle_us']['p50']:.1f}/{svc['handle_us']['p95']:.1f}/"
+        f"{svc['handle_us']['p99']:.1f} us"
+    )
+    if res.fanout is not None:
+        print(
+            f"fan-out: {res.fanout['observations_per_s']:,.0f} obs/s with "
+            f"{res.fanout['subscribers']} subscribers"
+        )
+    if res.postgres is not None:
+        print(
+            f"postgres writer: {res.postgres['writer']['rows_per_s']:,.0f} rows/s; "
+            f"e2e {res.postgres['e2e']['observations_per_s']:,.0f} obs/s"
+        )
+    if res.memory is not None:
+        print(f"memory:  peak {res.memory['peak_mib']:.1f} MiB traced")
+    print(f"done in {res.elapsed_s:.1f}s")
+    return 0
+
+
 # --------------------------------------------------------------------------- main
 
 _REGISTRARS: list[Callable[[argparse._SubParsersAction[argparse.ArgumentParser]], None]] = [
@@ -398,6 +472,7 @@ _REGISTRARS: list[Callable[[argparse._SubParsersAction[argparse.ArgumentParser]]
     _register_replay_info,
     _register_evaluate,
     _register_whatif,
+    _register_bench,
 ]
 
 
