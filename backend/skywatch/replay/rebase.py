@@ -9,6 +9,9 @@ embedded in the upstream payload are shifted consistently, per source format:
   fractional digits preserved verbatim) and the PositionReport ``Timestamp``
   (UTC second-of-minute, 0-59; 60-63 are "not available" codes, left alone).
 - ``sbs``: date/time generated and date/time logged (fields 7-10).
+- ``beast``: nothing to shift. The payload (``{"hex", "signal"}``) holds a raw
+  Mode S frame with no wall-clock time, so only ``received_at`` moves (as for
+  any source without a payload rebaser).
 
 The shift must be a whole number of seconds so integer epoch fields stay
 integers and every timestamp moves by exactly the same amount. The input

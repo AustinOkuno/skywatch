@@ -6,7 +6,7 @@ sensitive is committed and CI can run entirely on recorded fixtures.
 
 from functools import lru_cache
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -33,6 +33,14 @@ class Settings(BaseSettings):
     sbs_host: str = ""
     sbs_port: int = Field(default=30003, ge=1, le=65535)
 
+    # dump1090 / readsb Beast binary output (raw Mode S frames, decoded by SkyWatch)
+    beast_host: str = ""
+    beast_port: int = 30005
+    # Receiver antenna location, used for local CPR decoding and range checks.
+    # Set only in the environment / .env: never commit home coordinates.
+    receiver_lat: float | None = Field(default=None, ge=-90, le=90)
+    receiver_lon: float | None = Field(default=None, ge=-180, le=180)
+
     skywatch_sources: str = Field(default="replay")
     replay_file: str = "tests/fixtures/texas_sample.jsonl"
     replay_speed: float = Field(default=1.0, ge=0)
@@ -44,6 +52,20 @@ class Settings(BaseSettings):
     # Created on startup when the database has no geofences yet (demo-friendly).
     seed_geofences_file: str = "examples/geofences_texas.json"
     cors_origins: str = "http://localhost:5173"
+
+    @field_validator("receiver_lat", "receiver_lon", mode="before")
+    @classmethod
+    def _blank_is_none(cls, v: object) -> object:
+        return None if isinstance(v, str) and not v.strip() else v
+
+    @property
+    def receiver_location(self) -> tuple[float, float] | None:
+        """``(lat, lon)`` of the receiver, ``None`` if unset. Raises if half set."""
+        if self.receiver_lat is None and self.receiver_lon is None:
+            return None
+        if self.receiver_lat is None or self.receiver_lon is None:
+            raise ValueError("set both RECEIVER_LAT and RECEIVER_LON (or neither)")
+        return self.receiver_lat, self.receiver_lon
 
     @property
     def sources(self) -> list[str]:
