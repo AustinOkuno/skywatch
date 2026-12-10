@@ -95,8 +95,10 @@ of 3 passes:
 ### What the numbers say
 
 - The in-process path is not the bottleneck: one core handles ~17k obs/s, and a
-  profile of `handle_observation` is flat (pipeline, geofences, integrity rules
-  and broadcast each take 5-20 %; no single hot spot worth special-casing).
+  profile of `handle_observation` has no single hot spot: the integrity rules
+  take about half (spread over the per-track physics checks and the
+  spoof-cluster neighbour search), geofences ~17 %, the pipeline ~8 %, building
+  the broadcast message ~5 %. Nothing there was worth a riskier rewrite.
 - With PostgreSQL, the p99 of `handle_observation` jumps to ~2 ms because an
   alert is inserted synchronously (the service waits for the row id before
   broadcasting). Only the ~1.5 % of observations that raise an alert pay this.
