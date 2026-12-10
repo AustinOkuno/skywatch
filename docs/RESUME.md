@@ -35,7 +35,7 @@ Pick 4–5 depending on the role:
   exponential backoff and health reporting, a batched and retried DB writer with
   bounded queues, crash-safe record/replay of raw upstream messages, and slow
   WebSocket clients disconnected instead of stalling ingestion.
-- Wrote 329 automated tests (280 pytest, 49 Vitest), including end-to-end
+- Wrote 331 automated tests (282 pytest, 49 Vitest), including end-to-end
   replay into PostgreSQL. CI on GitHub Actions runs linting, strict mypy,
   tests against a Postgres service container, and Docker image builds.
 

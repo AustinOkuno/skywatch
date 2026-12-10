@@ -263,24 +263,16 @@ Run from `backend/` so the default relative paths resolve.
 | Command | What it does |
 |---|---|
 | `skywatch simulate --out FILE [--minutes 30] [--seed 42] [--aircraft 25] [--vessels 15] [--messy] [--truth TRUTH.jsonl]` | Generate a deterministic Texas traffic recording in real OpenSky/aisstream wire formats. `--messy` adds duplicates, late delivery, drops and source outages. |
-| `skywatch record --sources opensky,aisstream --out-dir DIR [--rotate hour\|none] [--max-mb 64] [--fsync]` | Record live upstream messages to rotating JSONL for later replay. Currently broken, see [known issues](#known-issues). |
+| `skywatch record --sources opensky,aisstream --out-dir DIR [--rotate hour\|none] [--max-mb 64] [--fsync]` | Record live upstream messages to rotating JSONL for later replay. |
 | `skywatch replay-info PATH [--gap 60] [--late 5] [--json]` | Summarise a recording: message counts per source and type, time span, gaps, late messages, duplicates, corrupt/truncated lines. |
 | `skywatch evaluate [--seeds 3] [--minutes 30] [--rules FILE] [--no-ml] [--no-messy] [--out docs/METRICS.md] [--json FILE]` | Run the Track Integrity benchmark (train/validation/test seeds, fault injection, messy-delivery run) and write the markdown report. `docs/METRICS.md` was produced with `--seeds 10`. |
 | `skywatch whatif RECORDING --rules CANDIDATE.json [--baseline BASE.json] [--geofences FENCES.json] [--limit 20] [--json]` | Replay a recording against two rule configs and diff the alerts. |
 
 Example rule configs: `backend/examples/rules_default.json`, `backend/examples/rules_strict.json`.
 
-### Known issues
-
-- `skywatch record` currently exits with
-  `error: skywatch.ingest.registry cannot build source 'opensky'`: the CLI looks
-  for a `build_source(name)` function that the registry doesn't provide (it has
-  `build_sources(settings)`). Until that is fixed, set `RECORD_DIR` on the
-  server, which records every raw message the live service receives.
-
 ## Testing & CI
 
-- **Backend:** 280 pytest tests: unit tests for every adapter (against recorded
+- **Backend:** 282 pytest tests: unit tests for every adapter (against recorded
   fixtures, a mocked HTTP transport, and local WebSocket/TCP servers), pipeline, geofence,
   integrity rules, ML, fault injection, benchmark, what-if, recorder/rebase,
   writer, service and API. 13 of them need PostgreSQL (`TEST_DATABASE_URL`) and

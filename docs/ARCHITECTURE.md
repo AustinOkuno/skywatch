@@ -283,7 +283,3 @@ happens when an alert fires.
 - **Simulated validation only.** All detector metrics come from the simulator.
   Live OpenSky/aisstream adapters are tested against documented formats and
   recorded fixtures, not yet against live sessions.
-- **`lost` geofence exits are not emitted.** `GeofenceEngine.forget_track`
-  supports a `lost contact inside` exit event, but the service calls it with
-  the default `emit_lost=False`, so a track that goes stale inside a fence
-  produces no alert.
