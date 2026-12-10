@@ -1,0 +1,49 @@
+[
+  {
+    "id": "corpus-christi-port",
+    "name": "Port of Corpus Christi",
+    "kinds": ["vessel"],
+    "polygon": [
+      [-97.45, 27.790],
+      [-97.18, 27.800],
+      [-97.18, 27.860],
+      [-97.45, 27.850]
+    ]
+  },
+  {
+    "id": "houston-ship-channel",
+    "name": "Houston Ship Channel",
+    "kinds": ["vessel"],
+    "polygon": [
+      [-95.30, 29.700],
+      [-95.10, 29.700],
+      [-95.00, 29.650],
+      [-94.94, 29.640],
+      [-94.94, 29.720],
+      [-95.05, 29.760],
+      [-95.30, 29.760]
+    ]
+  },
+  {
+    "id": "sat-airport",
+    "name": "San Antonio Intl (SAT)",
+    "kinds": ["aircraft"],
+    "polygon": [
+      [-98.505, 29.505],
+      [-98.435, 29.505],
+      [-98.435, 29.565],
+      [-98.505, 29.565]
+    ]
+  },
+  {
+    "id": "galveston-anchorage",
+    "name": "Galveston anchorage",
+    "kinds": ["vessel"],
+    "polygon": [
+      [-94.62, 29.12],
+      [-94.44, 29.12],
+      [-94.44, 29.24],
+      [-94.62, 29.24]
+    ]
+  }
+]

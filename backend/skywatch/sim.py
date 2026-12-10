@@ -33,6 +33,9 @@ EARTH_RADIUS_M = 6_371_000.0
 
 DEFAULT_START = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 
+ROLLOUT_DECEL_MPS2 = 2.5
+"""Braking deceleration after touchdown (typical airliner rollout: 2-3 m/s^2)."""
+
 # --------------------------------------------------------------------------- geo
 
 
@@ -385,7 +388,15 @@ def _simulate_aircraft(ac: _Aircraft, rng: random.Random, steps: int) -> None:
     accel = 1.2
     for t in range(steps + 1):
         ac.history.append(_AcState(lat, lon, alt, speed, track, vrate, on_ground))
-        if landed or (on_ground and t < ac.depart_at_s):
+        if landed:
+            # Landing rollout: brake along the runway heading, then stay parked.
+            # (An instant 75 -> 0 m/s stop is physically impossible and made the
+            # kinematic rule fire on clean traffic.)
+            if speed > 0.0:
+                speed = max(0.0, speed - ROLLOUT_DECEL_MPS2)
+                lat, lon = destination(lat, lon, track, speed)
+            continue
+        if on_ground and t < ac.depart_at_s:
             continue
         # Waypoint sequencing.
         tgt = ac.route[wp]
@@ -396,7 +407,7 @@ def _simulate_aircraft(ac: _Aircraft, rng: random.Random, steps: int) -> None:
         d_from = haversine_m(*origin, lat, lon)
         if ac.dest_is_airport and d_to < 2500.0 and alt < 250.0:
             landed, on_ground = True, True
-            alt, speed, vrate = 0.0, 0.0, 0.0
+            alt, vrate = 0.0, 0.0
             continue
         if on_ground:  # takeoff roll
             speed = min(80.0, speed + 3.0)
@@ -791,6 +802,12 @@ def simulate(config: SimConfig | None = None) -> SimResult:
         messages, outages, stats = _apply_messiness(
             messages, cfg.messiness, mess_rng, start, cfg.duration_s
         )
+        # A recording stops for every source at once: late deliveries pushed past
+        # the end are lost (otherwise one source "keeps talking" after the other
+        # went quiet, which looks exactly like a silent receiver).
+        cutoff = end + timedelta(seconds=5)
+        stats["late_after_end"] = sum(1 for m in messages if m.received_at >= cutoff)
+        messages = [m for m in messages if m.received_at < cutoff]
         messages.sort(key=lambda m: (m.received_at, m.source))
     stats = {"clean_messages": clean_count, "messages": len(messages), **stats}
     truth.sort(key=lambda o: (o.observed_at, o.source, o.entity_id))

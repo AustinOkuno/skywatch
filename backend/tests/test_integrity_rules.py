@@ -153,6 +153,33 @@ def test_kinematic_real_speed_step_adopted_after_one_alarm() -> None:
     assert rules(run(obs))["kinematic_inconsistency"] <= 1
 
 
+def _takeoff_roll(gap_s: float) -> list[Observation]:
+    """Parked (last report t=20), brakes released at t=30, a 3 m/s^2 takeoff roll,
+    next report only at t=20+gap_s (polling gap / dropped messages)."""
+    out = [
+        make_obs(*START, t, speed_mps=0.0, heading_deg=90.0, on_ground=True) for t in (0, 10, 20)
+    ]
+    for t in (20 + gap_s, 20 + gap_s + 7):
+        roll = t - 30
+        lat, lon = destination_point(*START, 90.0, 0.5 * 3.0 * roll**2)
+        out.append(make_obs(lat, lon, t, speed_mps=3.0 * roll, heading_deg=90.0, on_ground=True))
+    return out
+
+
+def test_kinematic_takeoff_roll_across_polling_gap_is_silent() -> None:
+    # Reported 66 m/s after a 32 s gap whose average speed was 23 m/s (the recorded
+    # fixture case). Not a fault: speed changed plausibly within the gap.
+    assert run(_takeoff_roll(32.0)) == []
+
+
+def test_kinematic_slow_airborne_speed_fault_still_caught() -> None:
+    # x0.1 on an 80 m/s climb-out: the change (7 m/s^2 over 11 s) passes the accel
+    # check, so only the implied-speed check (end speed, not mean) catches it.
+    obs = straight(speed=80.0, dt=11.0, alt=600.0)
+    obs[8] = obs[8].model_copy(update={"speed_mps": 8.0})
+    assert rules(run(obs)) == Counter({"kinematic_inconsistency": 1})
+
+
 def test_kinematic_impossible_turn() -> None:
     obs = straight()
     obs[10] = obs[10].model_copy(update={"heading_deg": 270.0})

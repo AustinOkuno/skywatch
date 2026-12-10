@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import random
 from collections import defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from itertools import pairwise
@@ -62,6 +63,10 @@ class FaultConfig(BaseModel):
     aircraft_clone_offset_m: Range = (30_000.0, 100_000.0)
     vessel_clone_offset_m: Range = (5_000.0, 20_000.0)
     duplicate_duration_s: float = Field(default=180.0, gt=0)
+    aircraft_kinematic_min_speed_mps: float = Field(default=50.0, ge=0)
+    vessel_kinematic_min_speed_mps: float = Field(default=2.0, ge=0)
+    """Speed faults only target moving points: scaling a parked aircraft's 0 m/s
+    (or an anchored ship's 0.05 m/s) is a no-op that no detector can see."""
 
 
 @dataclass(frozen=True)
@@ -95,6 +100,14 @@ def _uniform(rng: random.Random, r: Range) -> float:
 
 def _take(free: list[int]) -> int | None:
     return free.pop() if free else None
+
+
+def _take_where(free: list[int], ok: Sequence[bool]) -> int | None:
+    """Pop the last free index ``i`` with ``ok[i]`` (same order as :func:`_take`)."""
+    for pos in range(len(free) - 1, -1, -1):
+        if ok[free[pos]]:
+            return free.pop(pos)
+    return None
 
 
 def inject_faults(
@@ -143,10 +156,14 @@ def inject_faults(
             pts[i] = pts[i].model_copy(update={"altitude_m": alt + delta})
             pending.append(("altitude_spike", key, [pts[i]]))
 
+        min_v = (
+            cfg.aircraft_kinematic_min_speed_mps
+            if kind is EntityKind.AIRCRAFT
+            else cfg.vessel_kinematic_min_speed_mps
+        )
         if (
             rng.random() < cfg.kinematic_rate
-            and (i := _take(free)) is not None
-            and pts[i].speed_mps is not None
+            and (i := _take_where(free, [(o.speed_mps or 0.0) >= min_v for o in pts])) is not None
         ):
             v = pts[i].speed_mps
             assert v is not None
