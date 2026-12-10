@@ -174,10 +174,12 @@ def test_messiness_proportions() -> None:
     assert r.stats["dropped"] / n == pytest.approx(0.1, abs=0.02)
     assert r.stats["late"] / kept == pytest.approx(0.1, abs=0.02)
     assert r.stats["duplicated"] / kept == pytest.approx(0.1, abs=0.02)
-    assert len(r.messages) == kept + r.stats["duplicated"]
+    assert len(r.messages) == kept + r.stats["duplicated"] - r.stats["late_after_end"]
     # Observable in the data itself:
     payloads = Counter(json.dumps(m.payload, sort_keys=True) for m in r.messages)
-    assert sum(c - 1 for c in payloads.values()) == r.stats["duplicated"]
+    seen_dups = sum(c - 1 for c in payloads.values())
+    # Copies delivered after the recording's end are cut (late_after_end).
+    assert r.stats["duplicated"] - r.stats["late_after_end"] <= seen_dups <= r.stats["duplicated"]
     late = [m for m in r.messages if (m.received_at - payload_time(m)).total_seconds() > 5]  # type: ignore[operator]
     assert len(late) == pytest.approx(r.stats["late"] * 1.1, rel=0.15)
     # late delivery shows up as payload-time disorder in receive order

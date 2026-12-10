@@ -502,15 +502,36 @@ class IntegrityEngine:
 
         if obs.speed_mps is not None:
             v = obs.speed_mps
-            if kc.min_dt_s <= dt <= kc.max_dt_s:
-                implied = haversine_m(prev.lat, prev.lon, obs.lat, obs.lon) / dt
-                tol = max(kc.abs_tol(obs.kind), kc.speed_rel_tol * max(v, implied))
-                if abs(v - implied) > tol:
-                    reasons.append(f"reported {v:.0f} m/s vs implied {implied:.0f} m/s")
-                    details.update(reported_speed_mps=v, implied_speed_mps=round(implied, 2))
+            # Speed at the previous point for the mean below: the trusted reference,
+            # unless the previous point was a suspect that this one confirms.
+            base = b.speed.value
+            if (
+                b.speed.suspect_at == prev.observed_at
+                and prev.speed_mps is not None
+                and base is not None
+                and abs(v - prev.speed_mps) <= abs(v - base)
+            ):
+                base = prev.speed_mps
             flagged, accel = _check_ref(
                 b.speed, v, obs.observed_at, kc.max_accel(obs.kind), kc.abs_tol(obs.kind)
             )
+            if kc.min_dt_s <= dt <= kc.max_dt_s:
+                implied = haversine_m(prev.lat, prev.lon, obs.lat, obs.lon) / dt
+                # Distance/dt is the *average* speed over the step. On the ground
+                # (takeoff roll, braking) speed changes fast enough that the end
+                # speed is a poor estimate of it: a takeoff roll 0 -> 66 m/s over a
+                # 32 s gap averages ~30 m/s and is not a fault. There, while the
+                # change itself is plausible, compare with the mean of the previous
+                # (trusted) speed and this one. Airborne/at sea the end speed is
+                # kept: the mean would hide a x0.1 speed fault on a slow aircraft.
+                expected = v
+                on_ground = bool(obs.on_ground or prev.on_ground)
+                if on_ground and not flagged and base is not None:
+                    expected = (base + v) / 2.0
+                tol = max(kc.abs_tol(obs.kind), kc.speed_rel_tol * max(expected, implied))
+                if abs(expected - implied) > tol:
+                    reasons.append(f"reported {v:.0f} m/s vs implied {implied:.0f} m/s")
+                    details.update(reported_speed_mps=v, implied_speed_mps=round(implied, 2))
             if flagged and not reasons:
                 reasons.append(f"acceleration {accel:.1f} m/s^2")
                 details["accel_mps2"] = round(accel, 2)

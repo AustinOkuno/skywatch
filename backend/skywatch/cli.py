@@ -12,6 +12,7 @@ import argparse
 import asyncio
 import hashlib
 import importlib
+import importlib.util
 import json
 import logging
 import sys
@@ -276,12 +277,147 @@ def _cmd_replay_info(args: argparse.Namespace) -> int:
     return 0
 
 
+# --------------------------------------------------------------------------- evaluate
+
+
+def _register_evaluate(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    p = sub.add_parser("evaluate", help="benchmark Track Integrity on simulated traffic")
+    p.add_argument("--seeds", type=int, default=3, help="seeds per split (train/val/test)")
+    p.add_argument("--minutes", type=float, default=30.0, help="simulated minutes per seed")
+    p.add_argument("--aircraft", type=int, default=25)
+    p.add_argument("--vessels", type=int, default=15)
+    p.add_argument("--rules", type=Path, default=None, help="RulesConfig JSON (default: built-in)")
+    p.add_argument("--no-ml", action="store_true", help="skip the ML detector")
+    p.add_argument("--no-messy", action="store_true", help="skip the messy-delivery run")
+    p.add_argument("--alarm-window", type=float, default=60.0, help="alarm grouping gap (s)")
+    p.add_argument("--out", type=Path, default=Path("docs/METRICS.md"), help="markdown report")
+    p.add_argument("--json", type=Path, default=None, help="also write raw results as JSON")
+    p.set_defaults(func=_cmd_evaluate)
+
+
+def _cmd_evaluate(args: argparse.Namespace) -> int:
+    from skywatch.integrity.benchmark import BenchmarkConfig, render_report, run_benchmark
+    from skywatch.integrity.rules import RulesConfig
+    from skywatch.integrity.whatif import load_rules
+
+    if args.seeds < 1 or args.minutes <= 0:
+        print("error: --seeds must be >= 1 and --minutes > 0", file=sys.stderr)
+        return 2
+    ml = not args.no_ml
+    if ml and importlib.util.find_spec("sklearn") is None:
+        print("warning: scikit-learn not installed; running without ML", file=sys.stderr)
+        ml = False
+    cfg = BenchmarkConfig(
+        n_seeds=args.seeds,
+        minutes=args.minutes,
+        n_aircraft=args.aircraft,
+        n_vessels=args.vessels,
+        rules=load_rules(args.rules) if args.rules else RulesConfig(),
+        alarm_window_s=args.alarm_window,
+        ml=ml,
+        messy=not args.no_messy,
+    )
+    result = run_benchmark(cfg)
+    command = f"skywatch evaluate --seeds {args.seeds} --minutes {args.minutes:g}"
+    if args.aircraft != 25 or args.vessels != 15:
+        command += f" --aircraft {args.aircraft} --vessels {args.vessels}"
+    if args.rules:
+        command += f" --rules {args.rules}"
+    report = render_report(result, command)
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(report)
+    if args.json is not None:
+        args.json.parent.mkdir(parents=True, exist_ok=True)
+        args.json.write_text(json.dumps(result.to_dict(), indent=2, default=str) + "\n")
+    for r in result.results:
+        print(
+            f"{r.detector:>9}: precision {r.precision:.3f}  recall {r.recall:.3f}  "
+            f"false alarms/1k clean obs {r.false_alarms_per_1k_clean_obs:.2f}"
+        )
+    for m in result.messy:
+        print(f"{m.delivery}: rule false alarms {m.rule_false_events}")
+    print(f"wrote {args.out} in {result.elapsed_s:.1f}s")
+    return 0
+
+
+# --------------------------------------------------------------------------- whatif
+
+
+def _register_whatif(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    p = sub.add_parser(
+        "whatif", help="replay a recording against candidate alert rules and diff the alerts"
+    )
+    p.add_argument("recording", type=Path, help="JSONL recording file or directory")
+    p.add_argument("--rules", type=Path, required=True, help="candidate RulesConfig JSON")
+    p.add_argument("--baseline", type=Path, default=None, help="baseline RulesConfig JSON")
+    p.add_argument("--geofences", type=Path, default=None, help="geofence JSON (both runs)")
+    p.add_argument("--limit", type=int, default=20, help="alerts listed per side")
+    p.add_argument("--json", action="store_true", help="print machine-readable JSON")
+    p.set_defaults(func=_cmd_whatif)
+
+
+def _fmt_alert(a: Any) -> str:
+    return f"  {a.at.isoformat()}  {a.rule:<24} {a.track_key:<22} {a.message}"
+
+
+def _cmd_whatif(args: argparse.Namespace) -> int:
+    from pydantic import ValidationError
+
+    from skywatch.integrity.whatif import load_geofences, load_rules, run_whatif
+    from skywatch.replay.recorder import read_recording
+
+    for path in (args.recording, args.rules, args.baseline, args.geofences):
+        if path is not None and not path.exists():
+            print(f"error: {path} does not exist", file=sys.stderr)
+            return 2
+    try:
+        candidate = load_rules(args.rules)
+        baseline = load_rules(args.baseline) if args.baseline else None
+        fences = load_geofences(args.geofences) if args.geofences else []
+    except (ValidationError, ValueError) as exc:
+        print(f"error: invalid config: {exc}", file=sys.stderr)
+        return 2
+    result = run_whatif(lambda: read_recording(args.recording), candidate, baseline, fences)
+    if args.json:
+        print(json.dumps(result.to_dict(limit=args.limit), indent=2))
+        return 0
+    b, c = result.baseline, result.candidate
+    print(
+        f"replayed {b.messages} messages -> {b.observations} observations, "
+        f"{b.to_engines} to engines (duplicates {b.pipeline['duplicate']}, "
+        f"late {b.pipeline['late']}, rejected {b.pipeline['rejected']})"
+    )
+    if fences:
+        print(f"geofences: {len(fences)}")
+    print(f"\n{'rule':<26}{'baseline':>10}{'candidate':>11}{'delta':>8}")
+    for rule, nb, nc in result.rule_table():
+        print(f"{rule:<26}{nb:>10}{nc:>11}{nc - nb:>+8}")
+    print(f"{'total':<26}{len(b.alerts):>10}{len(c.alerts):>11}{len(c.alerts) - len(b.alerts):>+8}")
+    print(
+        f"\ncommon {result.common}, only in candidate {len(result.only_candidate)}, "
+        f"only in baseline {len(result.only_baseline)}"
+    )
+    for title, alerts in (
+        ("only in candidate", result.only_candidate),
+        ("only in baseline", result.only_baseline),
+    ):
+        if not alerts:
+            continue
+        shown = alerts[: args.limit]
+        print(f"\n{title} (first {len(shown)} of {len(alerts)}):")
+        for a in shown:
+            print(_fmt_alert(a))
+    return 0
+
+
 # --------------------------------------------------------------------------- main
 
 _REGISTRARS: list[Callable[[argparse._SubParsersAction[argparse.ArgumentParser]], None]] = [
     _register_simulate,
     _register_record,
     _register_replay_info,
+    _register_evaluate,
+    _register_whatif,
 ]
 
 
