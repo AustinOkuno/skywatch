@@ -461,6 +461,54 @@ def _cmd_bench(args: argparse.Namespace) -> int:
     if res.memory is not None:
         print(f"memory:  peak {res.memory['peak_mib']:.1f} MiB traced")
     print(f"done in {res.elapsed_s:.1f}s")
+
+
+# --------------------------------------------------------------------------- export-demo
+
+
+def _register_export_demo(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    p = sub.add_parser(
+        "export-demo", help="replay a recording through the live service into a web-demo timeline"
+    )
+    p.add_argument("--recording", type=Path, required=True, help="JSONL recording file or dir")
+    p.add_argument("--geofences", type=Path, default=None, help="geofence JSON")
+    p.add_argument("--out", type=Path, required=True, help="output JSON (e.g. demo.json)")
+    p.add_argument("--no-faults", action="store_true", help="don't inject demonstration faults")
+    p.add_argument("--seed", type=int, default=7, help="fault injection seed")
+    p.set_defaults(func=_cmd_export_demo)
+
+
+def _cmd_export_demo(args: argparse.Namespace) -> int:
+    from pydantic import ValidationError
+
+    from skywatch.demo import export_demo, load_demo_geofences, write_demo
+    from skywatch.replay.recorder import read_recording
+
+    for path in (args.recording, args.geofences):
+        if path is not None and not path.exists():
+            print(f"error: {path} does not exist", file=sys.stderr)
+            return 2
+    try:
+        fences = load_demo_geofences(args.geofences) if args.geofences else []
+    except (ValidationError, ValueError) as exc:
+        print(f"error: invalid geofences: {exc}", file=sys.stderr)
+        return 2
+    kwargs: dict[str, Any] = {"seed": args.seed, "recording_name": args.recording.name}
+    if args.no_faults:
+        kwargs["faults"] = None
+    try:
+        export = export_demo(read_recording(args.recording), fences, **kwargs)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    size = write_demo(export, args.out)
+    print(
+        f"wrote {args.out}: {len(export.data['messages'])} messages over "
+        f"{export.data['duration_s']:.0f}s, {size / 1024:.0f} KiB"
+    )
+    print("  " + ", ".join(f"{k}={v}" for k, v in export.counts().items()))
+    if export.labels:
+        print(f"  injected faults (for demonstration): {len(export.labels)}")
     return 0
 
 
@@ -473,6 +521,9 @@ _REGISTRARS: list[Callable[[argparse._SubParsersAction[argparse.ArgumentParser]]
     _register_evaluate,
     _register_whatif,
     _register_bench,
+
+
+    _register_export_demo,
 ]
 
 
