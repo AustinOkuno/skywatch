@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from skywatch.config import Settings
 from skywatch.ingest.aisstream import AisStreamSource
 from skywatch.ingest.base import RawMessage, Source
+from skywatch.ingest.beast import BeastSource
 from skywatch.ingest.opensky import OpenSkySource
 from skywatch.ingest.sbs import SbsSource
 from skywatch.ingest.supervisor import SourceHealth
@@ -72,6 +73,14 @@ def _sbs(settings: Settings) -> Source:
     return SbsSource(settings.sbs_host, settings.sbs_port)
 
 
+def _beast(settings: Settings) -> Source:
+    if not settings.beast_host:
+        raise SourceDisabled("BEAST_HOST is not set")
+    return BeastSource(
+        settings.beast_host, settings.beast_port, receiver=settings.receiver_location
+    )
+
+
 def _replay(settings: Settings) -> Source:
     try:
         module = importlib.import_module(REPLAY_MODULE)
@@ -93,12 +102,14 @@ def default_parsers() -> dict[str, Parser]:
 
     Used to replay recordings through the same parsing code as live ingestion.
     Each call returns new adapter instances because some parsers are stateful
-    (AIS ship names, SBS partial messages).
+    (AIS ship names, SBS partial messages, Beast CPR pairs).
     """
     return {
         "opensky": OpenSkySource(_PARSE_ONLY_BBOX).parse,
         "aisstream": AisStreamSource("", _PARSE_ONLY_BBOX).parse,
         "sbs": SbsSource("replay").parse,
+        # No receiver location: replays rely on global (even/odd pair) CPR decoding.
+        "beast": BeastSource("replay").parse,
     }
 
 
@@ -106,6 +117,7 @@ BUILTIN_FACTORIES: Mapping[str, SourceFactory] = {
     "opensky": _opensky,
     "aisstream": _aisstream,
     "sbs": _sbs,
+    "beast": _beast,
     "replay": _replay,
 }
 
