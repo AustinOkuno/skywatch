@@ -20,19 +20,20 @@ function dropDemoData(): Plugin {
   };
 }
 
-// The dev server proxies API and WebSocket calls to the FastAPI backend.
+// The dev server (and `vite preview`) proxy API and WebSocket calls to the
+// FastAPI backend; SKYWATCH_API_URL overrides the target (the e2e suite uses it).
 // `--mode demo` (.env.demo sets VITE_DEMO=1) builds the zero-backend demo.
 export default defineConfig(({ mode }) => {
   const demo = loadEnv(mode, process.cwd(), "VITE_").VITE_DEMO === "1";
+  const api = process.env.SKYWATCH_API_URL ?? "http://localhost:8000";
+  const proxy = {
+    "/api": api,
+    "/ws": { target: api.replace(/^http/, "ws"), ws: true },
+  };
   return {
     plugins: [react(), ...(demo ? [] : [dropDemoData()])],
-    server: {
-      port: 5173,
-      proxy: {
-        "/api": "http://localhost:8000",
-        "/ws": { target: "ws://localhost:8000", ws: true },
-      },
-    },
+    server: { port: 5173, proxy },
+    preview: { proxy },
     test: {
       environment: "jsdom",
       globals: true,
@@ -42,6 +43,9 @@ export default defineConfig(({ mode }) => {
         include: ["src/**/*.{ts,tsx}"],
         exclude: ["src/**/*.test.{ts,tsx}", "src/setupTests.ts", "src/vite-env.d.ts"],
         reporter: ["text-summary", "json-summary"],
+        // Gate = measured (2026-12-11: 56.1 / 55.8 / 52.8 / 58.4 %) minus ~2 points.
+        // `npm run coverage` (CI) fails below these.
+        thresholds: { statements: 54, branches: 53, functions: 50, lines: 56 },
       },
     },
   };
