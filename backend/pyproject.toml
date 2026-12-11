@@ -23,6 +23,7 @@ dev = [
     "ruff>=0.5",
     "mypy>=2.4.1",
     "hypothesis>=6.100",
+    "pyyaml>=6",  # tests/test_deploy_config.py (also pulled in by uvicorn[standard])
 ]
 ml = [
     "numpy>=2.4.6",

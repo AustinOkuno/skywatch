@@ -3,7 +3,8 @@ services:
     image: postgres:16
     environment:
       POSTGRES_USER: skywatch
-      POSTGRES_PASSWORD: skywatch
+      # Dev default; set POSTGRES_PASSWORD in .env for anything shared.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-skywatch}
       POSTGRES_DB: skywatch
     volumes:
       - pgdata:/var/lib/postgresql/data
@@ -18,12 +19,14 @@ services:
       - path: .env
         required: false
     environment:
-      DATABASE_URL: postgresql+psycopg://skywatch:skywatch@db:5432/skywatch
+      DATABASE_URL: postgresql+psycopg://skywatch:${POSTGRES_PASSWORD:-skywatch}@db:5432/skywatch
     depends_on:
       db:
         condition: service_healthy
+    # Loopback only: browsers go through nginx (:8080), which does not proxy
+    # /metrics. Remove the 127.0.0.1 prefix only behind a firewall.
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     healthcheck:
       # Liveness (/healthz). /readyz additionally checks DB, writer and sources.
       test:
@@ -46,7 +49,8 @@ services:
 
   # Optional metrics stack: `docker compose --profile observability up`.
   # Prometheus http://localhost:9090, Grafana http://localhost:3000 (anonymous
-  # viewer; admin password defaults to "admin" -- for local use only).
+  # viewer; admin password defaults to "admin" -- for local use only, so both
+  # are published on 127.0.0.1 only).
   prometheus:
     image: prom/prometheus:v3.5.0
     profiles: [observability]
@@ -59,7 +63,7 @@ services:
     depends_on:
       - backend
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
 
   grafana:
     image: grafana/grafana:12.1.1
@@ -78,7 +82,7 @@ services:
     depends_on:
       - prometheus
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
 
 volumes:
   pgdata:
