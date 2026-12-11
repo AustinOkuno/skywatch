@@ -4,7 +4,7 @@
 [![Security](https://github.com/AustinOkuno/skywatch/actions/workflows/security.yml/badge.svg)](https://github.com/AustinOkuno/skywatch/actions/workflows/security.yml)
 [![Backend coverage](https://img.shields.io/badge/backend%20coverage-97%25-brightgreen)](.github/workflows/ci.yml)
 
-**Live demo: https://austinokuno.github.io/skywatch/** (once GitHub Pages is enabled) —
+**Live demo: https://austinokuno.github.io/skywatch/** —
 runs entirely in the browser, no backend or API keys.
 
 ![SkyWatch web demo at 16x: aircraft and vessels moving across Texas while geofence and integrity alerts arrive](docs/screenshots/demo.gif)
