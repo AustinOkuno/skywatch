@@ -432,7 +432,9 @@ input {
 .source__stats {
   grid-area: stats;
   display: flex;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  white-space: nowrap;
   color: var(--text-dim);
   font-size: 11px;
   font-family: var(--mono);
@@ -1265,4 +1267,9 @@ input {
   .health-area {
     grid-row: 2 / -1;
   }
+}
+.health__unreported {
+  margin: 0 0 14px;
+  color: var(--text-faint);
+  font-size: 12px;
 }

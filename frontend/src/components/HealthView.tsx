@@ -99,6 +99,13 @@ export function HealthView({ summary, error, fetchedAt, now }: Props) {
   const p99 = lastValue(done.map((b) => b.lag_p99_ms));
   const ws = lastValue(done.map((b) => b.ws_clients));
   const queue = lastValue(done.map((b) => b.writer_queue_depth));
+  // A metric nobody reports (e.g. lag and DB queue in the browser demo) gets a
+  // one-line note instead of an empty chart.
+  const hasLag = buckets.some((b) => b.lag_p50_ms !== null);
+  const hasQueue = buckets.some((b) => b.writer_queue_depth !== null);
+  const unreported = [!hasLag && "ingest → broadcast lag", !hasQueue && "DB writer queue"].filter(
+    (x): x is string => Boolean(x),
+  );
   const accepted = recentRate(buckets, (b) => b.outcomes.new + b.outcomes.updated + b.outcomes.late);
   const sorted = [...summary.sources].sort(
     (a, b) =>
@@ -116,6 +123,7 @@ export function HealthView({ summary, error, fetchedAt, now }: Props) {
           Up {formatDuration(summary.uptime_s)} · last {formatDuration(summary.window_s)} in{" "}
           {summary.bucket_s} s buckets
           {fetchedAt !== null && <> · updated {formatAgo(new Date(fetchedAt).toISOString(), now)}</>}
+          {done.length < 3 && <> · charts fill in as buckets complete</>}
         </span>
         {error && (
           <span className="health__error" role="alert">
@@ -194,31 +202,33 @@ export function HealthView({ summary, error, fetchedAt, now }: Props) {
           <Axis windowS={summary.window_s} />
         </Card>
 
-        <Card
-          title="Ingest → broadcast lag"
-          value={p50 === null ? "—" : `p50 ${ms(p50)} · p99 ${p99 === null ? "—" : ms(p99)}`}
-        >
-          <Sparkline
-            series={[
-              { label: "p50", values: done.map((b) => b.lag_p50_ms) },
-              { label: "p99", values: done.map((b) => b.lag_p99_ms), tone: "p99" },
-            ]}
-            times={times}
-            format={ms}
-            label="Ingest to broadcast lag, p50 and p99"
-            height={56}
-          />
-          <div className="health-legend">
-            <span className="health-legend__item">
-              <span className="health-legend__swatch" aria-hidden="true" /> p50
-            </span>
-            <span className="health-legend__item">
-              <span className="health-legend__swatch health-legend__swatch--p99" aria-hidden="true" /> p99
-            </span>
-            {p50 === null && <span className="health-legend__note">no lag samples in this window</span>}
-          </div>
-          <Axis windowS={summary.window_s} />
-        </Card>
+        {hasLag && (
+          <Card
+            title="Ingest → broadcast lag"
+            value={p50 === null ? "—" : `p50 ${ms(p50)} · p99 ${p99 === null ? "—" : ms(p99)}`}
+          >
+            <Sparkline
+              series={[
+                { label: "p50", values: done.map((b) => b.lag_p50_ms) },
+                { label: "p99", values: done.map((b) => b.lag_p99_ms), tone: "p99" },
+              ]}
+              times={times}
+              format={ms}
+              label="Ingest to broadcast lag, p50 and p99"
+              height={56}
+            />
+            <div className="health-legend">
+              <span className="health-legend__item">
+                <span className="health-legend__swatch" aria-hidden="true" /> p50
+              </span>
+              <span className="health-legend__item">
+                <span className="health-legend__swatch health-legend__swatch--p99" aria-hidden="true" /> p99
+              </span>
+              {p50 === null && <span className="health-legend__note">no lag samples in this window</span>}
+            </div>
+            <Axis windowS={summary.window_s} />
+          </Card>
+        )}
 
         <Card title="WebSocket clients" value={ws === null ? "—" : int.format(ws)}>
           <Sparkline
@@ -231,17 +241,22 @@ export function HealthView({ summary, error, fetchedAt, now }: Props) {
           <Axis windowS={summary.window_s} />
         </Card>
 
-        <Card title="DB writer queue" value={queue === null ? "—" : int.format(queue)}>
-          <Sparkline
-            series={[{ label: "queue depth (max)", values: done.map((b) => b.writer_queue_depth) }]}
-            times={times}
-            format={(v) => int.format(v)}
-            label="Store writer queue depth"
-            height={56}
-          />
-          <Axis windowS={summary.window_s} />
-        </Card>
+        {hasQueue && (
+          <Card title="DB writer queue" value={queue === null ? "—" : int.format(queue)}>
+            <Sparkline
+              series={[{ label: "queue depth (max)", values: done.map((b) => b.writer_queue_depth) }]}
+              times={times}
+              format={(v) => int.format(v)}
+              label="Store writer queue depth"
+              height={56}
+            />
+            <Axis windowS={summary.window_s} />
+          </Card>
+        )}
       </div>
+      {unreported.length > 0 && (
+        <p className="health__unreported">Not reported by this backend: {unreported.join(", ")}.</p>
+      )}
 
       <section className="health-sources" aria-labelledby="health-sources-title">
         <h3 id="health-sources-title">Sources</h3>
