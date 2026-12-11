@@ -58,7 +58,7 @@ the alert feed (geofence entries/exits plus integrity alerts on the injected fau
   replay (`skywatch whatif`) that diffs alerts between two rule configs.
 - **Live ops map.** React 19 + Leaflet: aircraft and vessel layers, callsign
   search, track details with history trail, alert feed, per-source health,
-  geofence editor. Reconnects with backoff and resyncs from a snapshot.
+  geofence editor, and a System health view (10-minute sparklines, no Grafana needed). Reconnects with backoff and resyncs from a snapshot.
 - **Resilience.** Source supervisor with jittered exponential backoff and health
   status. Batched DB writer with retry. Bounded queues everywhere. The map keeps
   updating while the database is down.
@@ -311,6 +311,19 @@ The backend exposes Prometheus metrics at `GET /metrics` (all prefixed
   least one enabled source is not `down`; otherwise 503. The JSON body says which
   check failed.
 
+### In-app system health
+
+No Grafana needed for a quick check: the **System health** toggle in the top bar
+(or `/#health`) shows the last 10 minutes in 10 s buckets — messages/s per source,
+pipeline outcomes, ingest-to-broadcast lag p50/p99, WebSocket clients and DB
+writer queue depth — plus the `/readyz` checks and each source's status, uptime
+and reconnects. It polls `GET /api/health/summary` every 5 s (see
+[docs/API.md](docs/API.md)); the history is held in memory and starts empty on
+restart. It also works in mock (`VITE_MOCK=1`) and demo builds, which synthesise
+the summary in the browser (the demo has no lag or DB numbers).
+
+![System health view in mock mode: readiness checks, sparklines for ingest rate, pipeline outcomes, lag, WebSocket clients and writer queue, and the source table](docs/screenshots/health.png)
+
 Optional Prometheus + Grafana stack:
 
 ```bash
@@ -404,6 +417,7 @@ skywatch/
 │   │   ├── service.py         # wires sources → pipeline → store/alerts → WebSocket
 │   │   ├── api/app.py         # FastAPI REST + /ws/live + /healthz, /readyz, /metrics
 │   │   ├── observability.py   # Prometheus collector/histograms, readiness checks
+│   │   ├── health.py          # 10-minute rolling health history (pure ring buffer)
 │   │   ├── ingest/            # opensky, aisstream, sbs adapters; supervisor; registry
 │   │   ├── store/             # SQLAlchemy Core tables, repository, batched writer
 │   │   ├── replay/            # recorder, replay source, timestamp rebase

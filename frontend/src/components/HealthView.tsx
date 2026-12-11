@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import type { HealthSummary, SourceStatus } from "../api/types";
 import { formatAgo } from "../lib/format";
 import {
+  completeBuckets,
   formatDuration,
   formatRate,
   lastValue,
@@ -87,14 +88,18 @@ export function HealthView({ summary, error, fetchedAt, now }: Props) {
   }
 
   const { buckets } = summary;
-  const times = buckets.map((b) => b.start);
+  // The last bucket is still filling: it would draw every line dropping at the
+  // right edge, so charts and "current" values use complete buckets only.
+  const done = completeBuckets(buckets);
+  const times = done.map((b) => b.start);
   const names = sourceNames(summary);
   const overall = overallHealth(summary);
   const total = recentRate(buckets, (b) => Object.values(b.messages).reduce((a, v) => a + v, 0));
-  const p50 = lastValue(buckets.map((b) => b.lag_p50_ms));
-  const p99 = lastValue(buckets.map((b) => b.lag_p99_ms));
-  const ws = lastValue(buckets.map((b) => b.ws_clients));
-  const queue = lastValue(buckets.map((b) => b.writer_queue_depth));
+  const p50 = lastValue(done.map((b) => b.lag_p50_ms));
+  const p99 = lastValue(done.map((b) => b.lag_p99_ms));
+  const ws = lastValue(done.map((b) => b.ws_clients));
+  const queue = lastValue(done.map((b) => b.writer_queue_depth));
+  const accepted = recentRate(buckets, (b) => b.outcomes.new + b.outcomes.updated + b.outcomes.late);
   const sorted = [...summary.sources].sort(
     (a, b) =>
       Number(a.status === "disabled") - Number(b.status === "disabled") || a.name.localeCompare(b.name),
@@ -133,14 +138,14 @@ export function HealthView({ summary, error, fetchedAt, now }: Props) {
       <div className="health-grid">
         <Card title="Ingest rate" value={`${formatRate(total)} msg/s`}>
           <Sparkline
-            series={[{ label: "all sources", values: buckets.map(totalRate) }]}
+            series={[{ label: "all sources", values: done.map(totalRate) }]}
             times={times}
             format={(v) => `${formatRate(v)} msg/s`}
             label="Total messages per second"
           />
           <ul className="health-rows">
             {names.map((name) => {
-              const values = buckets.map((b) => b.messages_per_s[name] ?? 0);
+              const values = done.map((b) => b.messages_per_s[name] ?? 0);
               return (
                 <li key={name} className="health-row">
                   <span className="health-row__name">{name}</span>
@@ -161,10 +166,13 @@ export function HealthView({ summary, error, fetchedAt, now }: Props) {
           <Axis windowS={summary.window_s} />
         </Card>
 
-        <Card title="Pipeline outcomes" value="per bucket">
+        <Card
+          title="Pipeline outcomes"
+          value={`${int.format(Math.round(accepted * 60))} accepted/min`}
+        >
           <ul className="health-rows">
             {OUTCOMES.map((o) => {
-              const values = buckets.map((b) => b.outcomes[o]);
+              const values = done.map((b) => b.outcomes[o]);
               const lastMinute = recentRate(buckets, (b) => b.outcomes[o]) * 60;
               return (
                 <li key={o} className={`health-row health-row--${o}`}>
@@ -192,8 +200,8 @@ export function HealthView({ summary, error, fetchedAt, now }: Props) {
         >
           <Sparkline
             series={[
-              { label: "p50", values: buckets.map((b) => b.lag_p50_ms) },
-              { label: "p99", values: buckets.map((b) => b.lag_p99_ms), tone: "p99" },
+              { label: "p50", values: done.map((b) => b.lag_p50_ms) },
+              { label: "p99", values: done.map((b) => b.lag_p99_ms), tone: "p99" },
             ]}
             times={times}
             format={ms}
@@ -214,7 +222,7 @@ export function HealthView({ summary, error, fetchedAt, now }: Props) {
 
         <Card title="WebSocket clients" value={ws === null ? "—" : int.format(ws)}>
           <Sparkline
-            series={[{ label: "clients", values: buckets.map((b) => b.ws_clients) }]}
+            series={[{ label: "clients", values: done.map((b) => b.ws_clients) }]}
             times={times}
             format={(v) => int.format(v)}
             label="Connected WebSocket clients"
@@ -225,7 +233,7 @@ export function HealthView({ summary, error, fetchedAt, now }: Props) {
 
         <Card title="DB writer queue" value={queue === null ? "—" : int.format(queue)}>
           <Sparkline
-            series={[{ label: "queue depth (max)", values: buckets.map((b) => b.writer_queue_depth) }]}
+            series={[{ label: "queue depth (max)", values: done.map((b) => b.writer_queue_depth) }]}
             times={times}
             format={(v) => int.format(v)}
             label="Store writer queue depth"

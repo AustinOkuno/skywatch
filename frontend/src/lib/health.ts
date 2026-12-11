@@ -70,6 +70,11 @@ export function lastValue(values: readonly (number | null)[]): number | null {
   return null;
 }
 
+/** All buckets but the current, partial one (unless it is the only one). */
+export function completeBuckets<T>(buckets: readonly T[]): readonly T[] {
+  return buckets.length > 1 ? buckets.slice(0, -1) : buckets;
+}
+
 /** Total messages/s across sources in one bucket. */
 export function totalRate(b: HealthBucket): number {
   return Object.values(b.messages_per_s).reduce((a, v) => a + v, 0);
@@ -91,7 +96,7 @@ export function recentRate(
   pick: (b: HealthBucket) => number,
   seconds = 60,
 ): number {
-  const done = buckets.length > 1 ? buckets.slice(0, -1) : buckets;
+  const done = completeBuckets(buckets);
   let count = 0;
   let span = 0;
   for (let i = done.length - 1; i >= 0 && span < seconds; i--) {
@@ -133,7 +138,7 @@ export type OverallHealth = "healthy" | "degraded" | "down";
 export function overallHealth(s: HealthSummary, backlog = 1000): OverallHealth {
   if (!s.ready) return "down";
   const sourceTrouble = s.sources.some((x) => x.status === "reconnecting" || x.status === "down");
-  const queue = lastValue(s.buckets.map((b) => b.writer_queue_depth)) ?? 0;
+  const queue = lastValue(s.buckets.map((b) => b.writer_queue_depth)) ?? 0; // incl. current
   return sourceTrouble || queue >= backlog ? "degraded" : "healthy";
 }
 

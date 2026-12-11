@@ -20,14 +20,17 @@ describe("HealthView", () => {
 
     const lag = screen.getByRole("region", { name: "Ingest → broadcast lag" });
     expect(lag).toHaveTextContent("p50 0.4 ms · p99 6.5 ms");
-    // The gap bucket (null) breaks the line: two segments in each path.
+    // Only complete buckets are drawn; the null bucket leaves a lone point (a tick).
     const paths = lag.querySelectorAll("path");
     expect(paths).toHaveLength(2);
-    expect(paths[0]?.getAttribute("d")?.match(/M/g)).toHaveLength(2);
+    expect(paths[0]?.getAttribute("d")).toMatch(/^M[\d.]+,[\d.]+L[\d.]+,[\d.]+$/);
+    expect(lag.querySelectorAll("rect")).toHaveLength(2);
 
     expect(screen.getByRole("region", { name: "WebSocket clients" })).toHaveTextContent("2");
     expect(screen.getByRole("region", { name: "DB writer queue" })).toHaveTextContent("17");
-    expect(screen.getByRole("region", { name: "Pipeline outcomes" })).toHaveTextContent("duplicate");
+    const outcomes = screen.getByRole("region", { name: "Pipeline outcomes" });
+    expect(outcomes).toHaveTextContent("duplicate");
+    expect(outcomes).toHaveTextContent("1,818 accepted/min"); // 303 per 10 s
 
     const opensky = screen.getByTestId("health-source-opensky");
     expect(opensky).toHaveTextContent("Connected");
