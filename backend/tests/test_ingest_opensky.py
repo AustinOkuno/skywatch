@@ -1,4 +1,5 @@
 import json
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -206,4 +207,41 @@ async def test_token_failure_does_not_leak_secret() -> None:
     with pytest.raises(OpenSkyError) as exc_info:
         await take(src, 1)
     assert "s3cret" not in str(exc_info.value)
+    await client.aclose()
+
+
+async def test_oversized_response_is_refused() -> None:
+    big = {"time": 1, "states": [["abc123"] + [None] * 16] * 2000}
+    server = Server([httpx.Response(200, json=big)])
+    src, client = make(server, FakeClock(), auth=False)
+    src._max_response_bytes = 10_000
+    with pytest.raises(OpenSkyError, match="too large"):
+        await take(src, 1)
+    await client.aclose()
+
+
+async def test_oversized_chunked_response_is_refused() -> None:
+    async def chunks() -> AsyncIterator[bytes]:
+        yield b'{"time": 1, "states": ['
+        for _ in range(100):
+            yield b"[" + b"0," * 200 + b"0],"
+        yield b"[]]}"
+
+    server = Server([httpx.Response(200, content=chunks())])  # no Content-Length
+    src, client = make(server, FakeClock(), auth=False)
+    src._max_response_bytes = 10_000
+    with pytest.raises(OpenSkyError, match="larger than"):
+        await take(src, 1)
+    await client.aclose()
+
+
+async def test_gzip_response_is_decoded_once() -> None:
+    import gzip
+    import json as _json
+
+    body = gzip.compress(_json.dumps({"time": 1, "states": []}).encode())
+    resp = httpx.Response(200, content=body, headers={"Content-Encoding": "gzip"})
+    src, client = make(Server([resp]), FakeClock(), auth=False)
+    (msg,) = await take(src, 1)
+    assert msg.payload == {"time": 1, "states": []}
     await client.aclose()

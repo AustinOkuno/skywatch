@@ -36,6 +36,9 @@ from skywatch.models import FEET_TO_M, FPM_TO_MPS, KNOTS_TO_MPS, EntityKind, Obs
 log = logging.getLogger(__name__)
 
 _MIN_FIELDS = 22
+# A real SBS line is ~150 bytes. Longer lines are dropped (and counted) without
+# buffering them: StreamReader discards up to the limit and raises ValueError.
+MAX_LINE_BYTES = 1024
 
 
 @dataclass(slots=True)
@@ -91,6 +94,7 @@ class SbsSource:
         self._clock = clock
         self._state: OrderedDict[str, _AircraftState] = OrderedDict()
         self.parse_errors = 0
+        self.oversized_lines = 0
 
     @property
     def tracked(self) -> int:
@@ -100,12 +104,18 @@ class SbsSource:
 
     async def stream(self) -> AsyncIterator[RawMessage]:
         reader, writer = await asyncio.wait_for(
-            asyncio.open_connection(self.host, self.port), timeout=self._connect_timeout
+            asyncio.open_connection(self.host, self.port, limit=MAX_LINE_BYTES),
+            timeout=self._connect_timeout,
         )
         try:
             while True:
                 # A silent socket is treated as dead so the supervisor reconnects.
-                line = await asyncio.wait_for(reader.readline(), timeout=self._idle_timeout)
+                try:
+                    line = await asyncio.wait_for(reader.readline(), timeout=self._idle_timeout)
+                except ValueError:  # line over MAX_LINE_BYTES: already discarded
+                    self.oversized_lines += 1
+                    self.parse_errors += 1
+                    continue
                 if not line:
                     return  # EOF
                 text = line.decode("ascii", "replace").strip()
@@ -138,6 +148,8 @@ class SbsSource:
         line = msg.payload
         if not isinstance(line, str):
             raise TypeError("SBS payload must be a string")
+        if len(line) > MAX_LINE_BYTES:  # e.g. from a recording made by another tool
+            raise ValueError("line too long")
         parts = line.strip().split(",")
         if parts[0] != "MSG":
             return None  # SEL/ID/AIR/STA/CLK carry nothing we use

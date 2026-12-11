@@ -123,3 +123,31 @@ def test_nan_field_counts_as_parse_error_and_keeps_state_clean() -> None:
     assert list(src.parse(raw(bad, T0))) == [] and src.parse_errors == 1
     (obs,) = src.parse(raw(POS.format(hex="ABC123"), T0 + timedelta(seconds=1)))
     assert obs.altitude_m is not None and math.isfinite(obs.altitude_m)
+
+
+async def test_stream_skips_oversized_lines_without_buffering_them() -> None:
+    good = lines()[0]
+    payload = ("x" * 50_000 + "\n" + good + "\n").encode()
+
+    async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        writer.write(payload)
+        await writer.drain()
+        writer.close()
+        await writer.wait_closed()
+
+    server = await asyncio.start_server(handle, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    async with server:
+        src = SbsSource("127.0.0.1", port, clock=lambda: T0)
+        msgs = [m async for m in src.stream()]
+    assert [m.payload for m in msgs] == [good]
+    assert src.oversized_lines >= 1
+
+
+def test_overlong_line_and_callsign_are_parse_errors() -> None:
+    src = SbsSource("x")
+    long_line = "MSG,3,1,1,ABC123,1,,,,," + "A" * 2000 + ",1000,,,29.5,-98.5,,,,,,0"
+    assert list(src.parse(raw(long_line, T0))) == []
+    huge_callsign = "MSG,3,1,1,ABC123,1,,,,," + "A" * 100 + ",1000,,,29.5,-98.5,,,,,,0"
+    assert list(src.parse(raw(huge_callsign, T0))) == []
+    assert src.parse_errors == 2
