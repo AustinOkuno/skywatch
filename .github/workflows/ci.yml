@@ -50,8 +50,8 @@ jobs:
       - name: Type check
         run: mypy skywatch
       - name: Test
-        # Threshold = measured coverage (96.6 % with Postgres) minus ~2 points.
-        run: pytest --cov=skywatch --cov-report=term-missing --cov-fail-under=94
+        # Gate: [tool.coverage.report] fail_under in pyproject.toml (measured - ~2).
+        run: pytest --cov=skywatch --cov-report=term-missing
       - name: Coverage summary
         if: always()
         run: |

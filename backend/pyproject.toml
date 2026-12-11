@@ -58,3 +58,11 @@ python_version = "3.11"
 strict = true
 ignore_missing_imports = true
 plugins = ["pydantic.mypy"]
+
+[tool.coverage.run]
+source = ["skywatch"]
+
+[tool.coverage.report]
+# Gate = measured total minus ~2 points (95.9 % with Postgres, 2026-12-11).
+# pytest-cov honours this for `pytest --cov`; DB tests need TEST_DATABASE_URL.
+fail_under = 94

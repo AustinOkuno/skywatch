@@ -43,6 +43,9 @@ export default defineConfig(({ mode }) => {
         include: ["src/**/*.{ts,tsx}"],
         exclude: ["src/**/*.test.{ts,tsx}", "src/setupTests.ts", "src/vite-env.d.ts"],
         reporter: ["text-summary", "json-summary"],
+        // Gate = measured (2026-12-11: 56.1 / 55.8 / 52.8 / 58.4 %) minus ~2 points.
+        // `npm run coverage` (CI) fails below these.
+        thresholds: { statements: 54, branches: 53, functions: 50, lines: 56 },
       },
     },
   };
