@@ -37,6 +37,8 @@ Frontend (from `frontend/`):
 - Timestamps are timezone-aware UTC `datetime`s. Never use naive datetimes.
 - Units: metres, metres/second, degrees. Convert at the adapter boundary
   (feet → m, knots → m/s).
+- No resume or job-search material in the repo (it is public); keep it in the
+  project's private files.
 - No secrets in the repo. Every network source must also be testable from a
   recorded fixture under `backend/tests/fixtures/`. CI never touches the network.
 - Pure logic (dedupe, geofence, integrity rules) has no I/O so it can be unit tested
