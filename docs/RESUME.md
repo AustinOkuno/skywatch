@@ -40,16 +40,24 @@ Pick 4–5 depending on the role:
   2.8k → 14k rows/s) and added cooperative yielding inside large feed batches,
   cutting p99 WebSocket delivery latency from 32 ms to 5 ms. One core sustains
   ~13k observations/s with ~2 MiB of steady-state memory.
-- Wrote a from-scratch ADS-B (Mode S) decoder for an RTL-SDR receiver feed:
-  CRC-24 parity, CPR global/local position decoding and velocity, verified
-  against published reference messages and pyModeS.
-- Wrote 580 automated tests (521 pytest, 59 Vitest), including Hypothesis
-  property-based tests that found and fixed 3 real ordering/concurrency bugs
-  (a stale-position regression, a Postgres upsert deadlock, a memory-cap leak).
-  CI runs linting, strict mypy, a 94% coverage gate, CodeQL and dependency
-  audits, and boots the full Docker Compose stack.
-- Added production observability: Prometheus metrics, readiness probes, and a
-  provisioned Grafana dashboard; shipped a zero-install browser demo on GitHub
+- Wrote a from-scratch ADS-B (Mode S) decoder for RTL-SDR receiver feeds
+  (Beast binary and AVR raw hex): CRC-24 parity, CPR global/local position
+  decoding and velocity, verified against published reference messages and
+  pyModeS. Added per-bearing receiver range statistics ("how far can my
+  antenna see") without ever exposing the antenna location.
+- Wrote 686 automated tests (596 pytest, 79 Vitest, 11 Playwright end-to-end),
+  including Hypothesis property-based tests that found and fixed 3 real
+  ordering/concurrency bugs (a stale-position regression, a Postgres upsert
+  deadlock, a memory-cap leak). CI runs linting, strict mypy, coverage gates
+  (backend 96%), browser tests against the real Postgres-backed stack, CodeQL
+  and dependency audits, and boots the full Docker Compose stack.
+- Ran a security audit with a written threat model (19 findings): capped
+  request, WebSocket and feed message sizes (including gzip bombs), ran
+  containers as non-root, added a Content-Security-Policy, and gave CI
+  workflows least-privilege tokens.
+- Added production observability: Prometheus metrics, readiness probes, a
+  provisioned Grafana dashboard and an in-app health view (rolling message
+  rates, ingest-to-broadcast lag p50/p99, source uptime); shipped a zero-install browser demo on GitHub
   Pages that replays real backend output.
 
 Shorter variants if space is tight:

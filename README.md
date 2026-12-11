@@ -385,17 +385,20 @@ Example rule configs: `backend/examples/rules_default.json`, `backend/examples/r
 
 ## Testing & CI
 
-- **Backend:** 521 pytest tests (including Hypothesis property-based tests): unit tests for every adapter (against recorded
+- **Backend:** 596 pytest tests (including Hypothesis property-based tests): unit tests for every adapter (against recorded
   fixtures, a mocked HTTP transport, and local WebSocket/TCP servers), pipeline, geofence,
   integrity rules, ML, fault injection, benchmark, what-if, recorder/rebase,
-  writer, service, API, Beast decoder and the demo export. 17 of them need PostgreSQL (`TEST_DATABASE_URL`) and
+  writer, service, API, Beast/AVR decoders, receiver coverage, health history, deploy config and the demo export. 17 of them need PostgreSQL (`TEST_DATABASE_URL`) and
   skip without it, including an end-to-end test that replays the Texas fixture
   through parsers → pipeline → engines → Postgres.
-- **Frontend:** 59 Vitest + Testing Library tests (API client, live WebSocket
-  state, components, map icons and escaping, formatting, demo playback engine).
+- **Frontend:** 79 Vitest + Testing Library tests (API client, live WebSocket
+  state, components, map icons and escaping, formatting, demo playback engine, health view).
+- **End to end:** 11 Playwright tests (`npm run e2e`) against the demo build, mock mode and
+  the real stack (FastAPI replaying the Texas fixture into Postgres).
 - **CI** (`.github/workflows/ci.yml`, on every PR and push to `main`):
-  - backend: `ruff check`, `ruff format --check`, strict `mypy`, `pytest --cov` against a Postgres 16 service container
-  - frontend: `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`, `npm run build:demo`
+  - backend: `ruff check`, `ruff format --check`, strict `mypy`, `pytest --cov` (94% gate) against a Postgres 16 service container
+  - frontend: `npm run lint`, `npm run typecheck`, `npm test` (coverage thresholds), `npm run build`, `npm run build:demo`
+  - e2e: Playwright against the Postgres-backed replay stack
   - `docker compose build`
 
   CI never touches the network beyond package installs.
