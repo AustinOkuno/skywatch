@@ -42,6 +42,9 @@ RETRY_AFTER_HEADER = "X-Rate-Limit-Retry-After-Seconds"
 TOKEN_EXPIRY_MARGIN_S = 30.0
 
 _MIN_ROW_LEN = 17
+# A whole-world states/all response is a few MB; a Texas bbox ~100 kB. Anything
+# far larger is a broken or hostile upstream: stop reading instead of buffering it.
+MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 
 
 class OpenSkyError(RuntimeError):
@@ -73,6 +76,7 @@ class OpenSkySource:
         api_url: str = OPENSKY_API_URL,
         token_url: str = OPENSKY_TOKEN_URL,
         request_timeout_s: float = 20.0,
+        max_response_bytes: int = MAX_RESPONSE_BYTES,
         sleep: Sleep = asyncio.sleep,
         clock: Clock = utc_now,
         monotonic: Callable[[], float] = time.monotonic,
@@ -87,6 +91,7 @@ class OpenSkySource:
         self._api_url = api_url
         self._token_url = token_url
         self._timeout = request_timeout_s
+        self._max_response_bytes = max_response_bytes
         self._sleep = sleep
         self._clock = clock
         self._monotonic = monotonic
@@ -139,13 +144,39 @@ class OpenSkySource:
         headers: dict[str, str] = {}
         if self.authenticated:
             headers["Authorization"] = f"Bearer {await self._get_token(client)}"
-        resp = await client.get(self._api_url, params=self._params(), headers=headers)
+        resp = await self._get_bounded(client, headers)
         if resp.status_code == 401 and self.authenticated:
             # Token revoked or expired early: refresh once and retry.
             self._token = None
             headers["Authorization"] = f"Bearer {await self._get_token(client)}"
-            resp = await client.get(self._api_url, params=self._params(), headers=headers)
+            resp = await self._get_bounded(client, headers)
         return resp
+
+    async def _get_bounded(
+        self, client: httpx.AsyncClient, headers: dict[str, str]
+    ) -> httpx.Response:
+        """GET states/all, reading at most ``max_response_bytes`` (decoded) of body."""
+        request = client.build_request("GET", self._api_url, params=self._params(), headers=headers)
+        resp = await client.send(request, stream=True)
+        limit = self._max_response_bytes
+        try:
+            declared = resp.headers.get("content-length", "")
+            if declared.isdigit() and int(declared) > limit:
+                raise OpenSkyError(f"states/all response too large ({declared} bytes)")
+            body = bytearray()
+            async for chunk in resp.aiter_bytes():  # decompressed: bounds gzip bombs too
+                body += chunk
+                if len(body) > limit:
+                    raise OpenSkyError(f"states/all response larger than {limit} bytes")
+        finally:
+            await resp.aclose()
+        # Body is already decoded: drop the headers that describe the wire encoding.
+        kept = [
+            (k, v)
+            for k, v in resp.headers.multi_items()
+            if k.lower() not in ("content-encoding", "content-length", "transfer-encoding")
+        ]
+        return httpx.Response(resp.status_code, headers=kept, content=bytes(body), request=request)
 
     async def _get_token(self, client: httpx.AsyncClient) -> str:
         now = self._monotonic()

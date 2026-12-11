@@ -15,6 +15,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 KNOTS_TO_MPS = 0.514444
 FEET_TO_M = 0.3048
 FPM_TO_MPS = FEET_TO_M / 60.0
+MAX_ID_LEN = 64
+MAX_CALLSIGN_LEN = 64
 
 
 class EntityKind(StrEnum):
@@ -31,7 +33,11 @@ class Observation(BaseModel):
 
     source: str = Field(description="Adapter that produced it, e.g. 'opensky', 'aisstream', 'sbs'")
     kind: EntityKind
-    entity_id: str = Field(description="ICAO24 hex for aircraft, MMSI for vessels")
+    # Length caps keep hostile feed strings out of state, the DB and the map
+    # (an ICAO24 is 6 hex digits, an MMSI 9 digits, a callsign 8, a ship name 20).
+    entity_id: str = Field(
+        max_length=MAX_ID_LEN, description="ICAO24 hex for aircraft, MMSI for vessels"
+    )
     observed_at: datetime = Field(description="When the position was measured (UTC)")
     received_at: datetime = Field(description="When SkyWatch received the message (UTC)")
     lat: float = Field(ge=-90, le=90)
@@ -40,7 +46,9 @@ class Observation(BaseModel):
     speed_mps: float | None = Field(default=None, ge=0)
     heading_deg: float | None = None
     vertical_rate_mps: float | None = None
-    callsign: str | None = Field(default=None, description="Flight callsign or ship name")
+    callsign: str | None = Field(
+        default=None, max_length=MAX_CALLSIGN_LEN, description="Flight callsign or ship name"
+    )
     on_ground: bool | None = None
 
     @field_validator("observed_at", "received_at")

@@ -125,3 +125,86 @@ def test_cors_allows_only_methods_the_frontend_uses(svc: TrackingService) -> Non
         assert ok.headers["access-control-allow-origin"] == "http://localhost:5173"
         evil = {"Origin": "http://evil.example", "Access-Control-Request-Method": "GET"}
         assert c.options("/api/tracks", headers=evil).status_code == 400
+
+
+def _app_client(svc: TrackingService, **overrides: object) -> TestClient:
+    async def factory(_: Settings) -> TrackingService:
+        return svc
+
+    settings = Settings(cors_origins="", **overrides)  # type: ignore[arg-type]
+    return TestClient(create_app(settings, factory, start_service=False))
+
+
+def test_delete_geofence_rejects_out_of_range_ids(client: TestClient) -> None:
+    # 2**31 overflows Postgres integer: must be 422, never a DB error.
+    assert client.delete(f"/api/geofences/{2**31}").status_code == 422
+    assert client.delete("/api/geofences/0").status_code == 422
+    assert client.delete(f"/api/geofences/{2**31 - 1}").status_code == 404
+
+
+def test_geofence_count_is_capped(svc: TrackingService) -> None:
+    with _app_client(svc, max_geofences=2) as c:
+        for i in range(2):
+            assert (
+                c.post("/api/geofences", json={"name": f"f{i}", "polygon": BOX}).status_code == 201
+            )
+        resp = c.post("/api/geofences", json={"name": "f3", "polygon": BOX})
+        assert resp.status_code == 409
+
+
+def test_request_body_size_is_capped(svc: TrackingService) -> None:
+    with _app_client(svc, max_request_body_bytes=2048) as c:
+        big = {"name": "x" * 4000, "polygon": BOX}
+        assert c.post("/api/geofences", json=big).status_code == 413
+
+        def chunks() -> Iterator[bytes]:  # no Content-Length: counted as received
+            yield b'{"name": "'
+            for _ in range(10):
+                yield b"x" * 500
+            yield b'", "polygon": []}'
+
+        resp = c.post(
+            "/api/geofences", content=chunks(), headers={"Content-Type": "application/json"}
+        )
+        assert resp.status_code == 413
+        assert c.post("/api/geofences", json={"name": "ok", "polygon": BOX}).status_code == 201
+
+
+def test_websocket_client_cap(svc: TrackingService) -> None:
+    from starlette.websockets import WebSocketDisconnect
+
+    with _app_client(svc, ws_max_clients=1) as c:
+        with c.websocket_connect("/ws/live") as first:
+            assert first.receive_json()["type"] == "snapshot"
+            with pytest.raises(WebSocketDisconnect) as exc, c.websocket_connect("/ws/live"):
+                pass
+            assert exc.value.code == 1013
+            assert svc.broadcaster.rejected_clients == 1
+        # The slot is released on disconnect.
+        with c.websocket_connect("/ws/live") as again:
+            assert again.receive_json()["type"] == "snapshot"
+
+
+def test_websocket_closes_on_oversized_client_message(svc: TrackingService) -> None:
+    from starlette.websockets import WebSocketDisconnect
+
+    with _app_client(svc, ws_max_message_bytes=16) as c:
+        with c.websocket_connect("/ws/live") as ws:
+            ws.receive_json()  # snapshot
+            ws.receive_json()  # source
+            ws.send_text("ping")  # small messages are ignored
+            ws.send_text("x" * 100)
+            with pytest.raises(WebSocketDisconnect) as exc:
+                ws.receive_json()
+            assert exc.value.code == 1009
+        assert svc.broadcaster.client_count == 0
+
+
+def test_cors_never_allows_credentials(svc: TrackingService) -> None:
+    async def factory(_: Settings) -> TrackingService:
+        return svc
+
+    app = create_app(Settings(cors_origins="*"), factory, start_service=False)
+    with TestClient(app) as c:
+        resp = c.get("/api/tracks", headers={"Origin": "http://evil.example"})
+        assert "access-control-allow-credentials" not in resp.headers

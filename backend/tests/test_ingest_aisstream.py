@@ -156,3 +156,47 @@ async def test_stream_raises_on_server_error() -> None:
         with pytest.raises(AisStreamError, match="Api Key"):
             async for _ in src.stream():
                 pass
+
+
+async def test_stream_closes_on_oversized_frame() -> None:
+    from websockets.exceptions import ConnectionClosedError
+
+    from skywatch.ingest.aisstream import MAX_FRAME_BYTES
+
+    async def handler(ws: ServerConnection) -> None:
+        await ws.recv()
+        await ws.send("x" * (MAX_FRAME_BYTES + 1))
+        await asyncio.sleep(1)
+
+    async with serve(handler, "127.0.0.1", 0, max_size=None) as server:
+        port = server.sockets[0].getsockname()[1]
+        src = AisStreamSource("k", BBOX, url=f"ws://127.0.0.1:{port}", proxy=None)
+        with pytest.raises(ConnectionClosedError) as exc:
+            async for _ in src.stream():
+                pass
+    assert exc.value.sent is not None and exc.value.sent.code == 1009
+
+
+def test_overlong_ship_name_is_a_parse_error() -> None:
+    src = AisStreamSource("k", BBOX)
+    msg = {
+        "MessageType": "PositionReport",
+        "MetaData": {
+            "MMSI": 367000001,
+            "ShipName": "N" * 500,
+            "latitude": 27.8,
+            "longitude": -97.3,
+            "time_utc": "2026-12-01 12:00:00 +0000 UTC",
+        },
+        "Message": {
+            "PositionReport": {
+                "Latitude": 27.8,
+                "Longitude": -97.3,
+                "Sog": 1.0,
+                "Cog": 10.0,
+                "TrueHeading": 10,
+            }
+        },
+    }
+    assert list(src.parse(raw(msg))) == []
+    assert src.parse_errors == 1

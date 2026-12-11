@@ -177,8 +177,13 @@ class ServiceCollector(Collector):
             f"{PREFIX}_ws_dropped_clients", "WebSocket clients dropped for being too slow"
         )
         dropped.add_metric([], service.broadcaster.dropped_clients)
+        rejected = CounterMetricFamily(
+            f"{PREFIX}_ws_rejected_clients", "WebSocket handshakes refused by the client cap"
+        )
+        rejected.add_metric([], service.broadcaster.rejected_clients)
         yield clients
         yield dropped
+        yield rejected
 
 
 class AppMetrics:

@@ -40,6 +40,9 @@ log = logging.getLogger(__name__)
 
 AISSTREAM_URL = "wss://stream.aisstream.io/v0/stream"
 SUBSCRIBE_DEADLINE_S = 3.0
+# aisstream messages are ~1-2 kB of JSON. websockets' default cap is 1 MiB;
+# anything near that is not AIS, so close the connection (1009) and reconnect.
+MAX_FRAME_BYTES = 64 * 1024
 
 POSITION_TYPES = frozenset(
     {"PositionReport", "StandardClassBPositionReport", "ExtendedClassBPositionReport"}
@@ -147,7 +150,12 @@ class AisStreamSource:
     # ------------------------------------------------------------------ stream
 
     async def stream(self) -> AsyncIterator[RawMessage]:
-        async with connect(self._url, open_timeout=self._open_timeout, proxy=self._proxy) as ws:
+        async with connect(
+            self._url,
+            open_timeout=self._open_timeout,
+            proxy=self._proxy,
+            max_size=MAX_FRAME_BYTES,
+        ) as ws:
             await asyncio.wait_for(
                 ws.send(json.dumps(self.subscription())), timeout=SUBSCRIBE_DEADLINE_S
             )
