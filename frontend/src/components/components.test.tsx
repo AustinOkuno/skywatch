@@ -23,7 +23,7 @@ describe("AlertsFeed", () => {
     ]);
     expect(items[0]).toHaveClass("alert--critical");
     expect(items[1]).toHaveClass("alert--warning");
-    expect(items[0]).toHaveTextContent("Integrity · position_jump");
+    expect(items[0]).toHaveTextContent("Integrity · position jump");
     expect(items[0]).toHaveTextContent("5s ago");
     expect(screen.getByText("1 critical")).toBeInTheDocument();
   });

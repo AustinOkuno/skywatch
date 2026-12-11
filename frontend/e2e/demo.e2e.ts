@@ -10,7 +10,22 @@ async function offsetS(bar: import("@playwright/test").Locator): Promise<number>
 }
 
 test.beforeEach(async ({ page }) => {
+  // Start with the first-visit intro card dismissed so it doesn't cover the map.
+  await page.addInitScript(() => window.localStorage.setItem("skywatch.demo.intro.dismissed", "1"));
   await page.goto("./");
+});
+
+test("intro card explains the demo and can be closed and reopened", async ({ page: dismissed }) => {
+  // beforeEach's init script only applies to its own page: a fresh page is a first visit.
+  await dismissed.evaluate(() => window.localStorage.clear());
+  const page = await dismissed.context().newPage();
+  await page.goto("./");
+  const intro = page.getByRole("region", { name: "Real-time aircraft and ship tracking for Texas" });
+  await expect(intro).toBeVisible();
+  await intro.getByRole("button", { name: "Explore the map" }).click();
+  await expect(intro).toBeHidden();
+  await page.getByRole("button", { name: "About this demo" }).click();
+  await expect(intro).toBeVisible();
 });
 
 test("map renders with replayed tracks and live counters", async ({ page }) => {
