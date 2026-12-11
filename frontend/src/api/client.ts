@@ -1,6 +1,7 @@
 import type {
   Alert,
   Geofence,
+  HealthSummary,
   HistoryPoint,
   NewGeofence,
   SourceHealth,
@@ -38,6 +39,7 @@ export interface ApiClient {
   deleteGeofence(id: number): Promise<void>;
   getAlerts(limit?: number): Promise<Alert[]>;
   getSources(): Promise<SourceHealth[]>;
+  getHealthSummary(): Promise<HealthSummary>;
 }
 
 type FetchFn = (input: string, init?: RequestInit) => Promise<Response>;
@@ -90,5 +92,6 @@ export function createApiClient(
     },
     getAlerts: (limit = 100) => request<Alert[]>(`/api/alerts?limit=${limit}`),
     getSources: () => request<SourceHealth[]>("/api/sources"),
+    getHealthSummary: () => request<HealthSummary>("/api/health/summary"),
   };
 }

@@ -149,6 +149,21 @@ describe("DemoSession REST answers", () => {
     expect(session.state.tracks["vessel:1"]?.lat).toBe(27.81);
   });
 
+  it("answers a health summary built from the replayed messages", async () => {
+    let now = 0;
+    const session = new DemoSession(timeline, 1, () => now);
+    now = 9_000;
+    session.tick();
+    const summary = await demoApi(session).getHealthSummary();
+    const tracks = Object.values(summary.buckets.at(-1)?.messages ?? {}).reduce((a, v) => a + v, 0);
+    const outcomes = summary.buckets.at(-1)!.outcomes;
+    expect(tracks).toBeGreaterThan(0);
+    expect(outcomes.new + outcomes.updated).toBe(tracks);
+    expect(summary.buckets.at(-1)?.lag_p50_ms).toBeNull(); // not recorded in the demo
+    expect(summary.sources.map((s) => s.name)).toEqual(["aisstream"]);
+    expect(summary.ready).toBe(true);
+  });
+
   it("validates the timeline shape", () => {
     expect(isTimeline(timeline)).toBe(true);
     expect(isTimeline({ version: 2 })).toBe(false);
