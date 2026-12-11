@@ -195,6 +195,12 @@ def create_app(
     async def list_sources(request: Request) -> list[SourceHealth]:
         return [SourceHealth.model_validate(h.to_dict()) for h in svc(request).source_health()]
 
+    @app.get("/api/health/summary")
+    async def health_summary(request: Request) -> dict[str, Any]:
+        service = svc(request)
+        ready, details = await readiness(service)
+        return {**service.health_summary(), "ready": ready, "checks": details["checks"]}
+
     @app.get("/api/stats")
     async def stats(request: Request) -> dict[str, Any]:
         service = svc(request)

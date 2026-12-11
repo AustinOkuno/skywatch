@@ -93,6 +93,45 @@ never returned.
 - Positions over 600 km from the receiver are counted in `ignored_far` and never
   set a record. Statistics are in memory and reset on restart.
 
+### `GET /api/health/summary`
+Short rolling history for the in-app "System health" view: the last 10 minutes in
+10 s buckets (oldest first; the last bucket is the current, partial one), per-source
+status with uptime, and the `/readyz` checks.
+```json
+{"now": "2026-12-01T12:00:05Z", "started_at": "2026-12-01T11:00:00Z", "uptime_s": 3605.0,
+ "bucket_s": 10.0, "window_s": 600.0,
+ "buckets": [{
+   "start": "2026-12-01T12:00:00Z", "seconds": 5.0,
+   "messages": {"opensky": 40, "aisstream": 12},
+   "messages_per_s": {"opensky": 8.0, "aisstream": 2.4},
+   "outcomes": {"new": 3, "updated": 41, "late": 1, "duplicate": 6, "rejected": 1},
+   "lag_p50_ms": 0.21, "lag_p99_ms": 3.4, "lag_samples": 44,
+   "ws_clients": 2, "writer_queue_depth": 17}],
+ "sources": [{"name": "opensky", "status": "connected",
+   "last_message_at": "2026-12-01T12:00:04Z", "messages_total": 1520, "parse_errors": 3,
+   "reconnects": 2, "last_error": null,
+   "status_since": "2026-12-01T11:42:10Z", "uptime_s": 1075.0}],
+ "ready": true,
+ "checks": {"database": {"ok": true}, "writer": {"ok": true, "running": true,
+   "stalled_s": 0.0, "queue_depth": 17}, "sources": {"ok": true, "enabled": ["opensky"],
+   "not_down": ["opensky"]}}}
+```
+- `messages` / `outcomes` are counts within the bucket (deltas of the counters in
+  `/api/sources` and `/api/stats`, sampled every ~2 s); `messages_per_s` divides by
+  `seconds`. Outcomes are the pipeline's decisions; `rejected` = future + too old.
+- `lag_p50_ms` / `lag_p99_ms`: ingest-to-broadcast latency inside the process, from
+  the moment a source hands over a message to the WebSocket publish of each
+  observation it carried (so a large OpenSky poll shows up as a higher p99). Network
+  and upstream delay are not included. `null` when nothing was broadcast.
+  Quantiles come from a bounded per-bucket sample; `lag_samples` is the true count.
+- `ws_clients` is the last sampled value, `writer_queue_depth` the highest sampled
+  value in the bucket; both are `null` for a bucket with no sample (e.g. a pause).
+- `sources[]` is the `/api/sources` row plus `status_since` (when the current status
+  began, `null` if it was never seen changing, e.g. `disabled`) and `uptime_s`
+  (seconds connected, `null` unless `connected`).
+- `ready` / `checks` are the same as `/readyz` (this endpoint always returns 200).
+- History lives in memory only and starts empty on every restart.
+
 ### `GET /healthz`
 Liveness: `{"status": "ok", "version": "0.1.0"}` whenever the process is up.
 

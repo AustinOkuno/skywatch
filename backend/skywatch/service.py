@@ -34,6 +34,7 @@ from typing import Any
 from skywatch.coverage import ReceiverCoverage
 from skywatch.geofence import Geofence as FenceShape
 from skywatch.geofence import GeofenceEngine, GeofenceEvent
+from skywatch.health import CounterSample, HealthHistory
 from skywatch.ingest.registry import SourceEntry
 from skywatch.ingest.supervisor import IngestBatch, SourceHealth, SourceSupervisor
 from skywatch.integrity.rules import IntegrityEngine, IntegrityEvent, RulesConfig
@@ -166,6 +167,8 @@ class TrackingService:
         self.alert_counts: Counter[tuple[str, str]] = Counter()
         # Optional per-observation processing-time hook (seconds), e.g. a histogram.
         self.observe_processing: Callable[[float], None] | None = None
+        # Rolling 10-minute history for GET /api/health/summary.
+        self.health = HealthHistory(clock)
         for entry in self._entries:
             if entry.source is not None:
                 self._supervisors[entry.name] = SourceSupervisor(
@@ -177,6 +180,7 @@ class TrackingService:
         for g in await self.repo.list_geofences():
             self.geofences.upsert_fence(fence_shape(g))
         await self.warm_start()
+        self.sample_health()  # baseline, so the first bucket holds only new traffic
         self.writer.start()
         self.alert_writer.start()
         for name, sup in self._supervisors.items():
@@ -210,9 +214,10 @@ class TrackingService:
             self.coverage.observe_message(batch.raw.source, batch.raw.received_at)
             for obs in batch.observations:
                 self.coverage.observe(obs)
+        ingested = time.perf_counter()
         for i, obs in enumerate(batch.observations, start=1):
             started = time.perf_counter()
-            await self.handle_observation(obs)
+            await self.handle_observation(obs, ingested_at=ingested)
             if self.observe_processing is not None:
                 self.observe_processing(time.perf_counter() - started)
             if i % YIELD_EVERY == 0:
@@ -221,7 +226,11 @@ class TrackingService:
                 # delays every client by tens of milliseconds.
                 await asyncio.sleep(0)
 
-    async def handle_observation(self, obs: Observation) -> None:
+    async def handle_observation(
+        self, obs: Observation, *, ingested_at: float | None = None
+    ) -> None:
+        """``ingested_at`` is the ``time.perf_counter()`` when the batch was handed
+        over by its source; if given, ingest-to-broadcast lag is recorded."""
         result = self.pipeline.process(obs)
         if not result.accepted:
             return
@@ -233,6 +242,8 @@ class TrackingService:
         self.broadcaster.publish(
             {"type": "track", "track": track_from_observation(obs).model_dump(mode="json")}
         )
+        if ingested_at is not None:
+            self.health.record_lag(time.perf_counter() - ingested_at)
         for gev in self.geofences.process(obs):
             await self._raise(self._geofence_alert(gev))
         if self.config.integrity_alerts:
@@ -305,6 +316,7 @@ class TrackingService:
     # ------------------------------------------------------------------ housekeeping
     async def housekeeping_once(self) -> None:
         now = self.clock()
+        self.sample_health()
         for key in self.pipeline.expire(now):
             for gev in self.geofences.forget_track(key, now, emit_lost=True):
                 await self._raise(self._geofence_alert(gev))
@@ -347,6 +359,29 @@ class TrackingService:
             out.append(sup.health() if sup is not None else entry.disabled_health())
         return out
 
+    def sample_health(self) -> None:
+        """Feed the current cumulative counters into the rolling health history."""
+        stats = self.pipeline.stats
+        self.health.sample(
+            CounterSample(
+                messages={h.name: h.messages_total for h in self.source_health()},
+                outcomes={
+                    "new": stats.new,
+                    "updated": stats.updated,
+                    "late": stats.late,
+                    "duplicate": stats.duplicate,
+                    "rejected": stats.rejected,
+                },
+                ws_clients=self.broadcaster.client_count,
+                writer_queue_depth=self.writer.pending,
+            )
+        )
+
+    def health_summary(self) -> dict[str, Any]:
+        """Body of ``GET /api/health/summary`` (without readiness)."""
+        self.sample_health()
+        return self.health.summary([h.to_dict() for h in self.source_health()])
+
     def stats(self) -> dict[str, Any]:
         return {
             "pipeline": self.pipeline.stats.as_dict(),
@@ -367,6 +402,7 @@ class TrackingService:
         self.geofences.remove_fence(fence_id)
 
     async def _on_health(self, health: SourceHealth) -> None:
+        self.health.note_status(health.name, health.status.value, self.clock())
         self.broadcaster.publish({"type": "source", "source": health.to_dict()})
 
 
