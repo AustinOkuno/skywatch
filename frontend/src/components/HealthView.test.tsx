@@ -44,6 +44,22 @@ describe("HealthView", () => {
     expect(rows.map((r) => r.dataset.testid)).toEqual(["health-source-opensky", "health-source-aisstream"]);
   });
 
+  it("replaces charts nobody reports with a note", () => {
+    const summary = makeHealthSummary();
+    summary.buckets = summary.buckets.map((b) => ({
+      ...b,
+      lag_p50_ms: null,
+      lag_p99_ms: null,
+      writer_queue_depth: null,
+    }));
+    render(<HealthView summary={summary} error={null} fetchedAt={null} now={NOW} />);
+    expect(screen.queryByRole("region", { name: "Ingest → broadcast lag" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "DB writer queue" })).toBeNull();
+    expect(
+      screen.getByText("Not reported by this backend: ingest → broadcast lag, DB writer queue."),
+    ).toBeInTheDocument();
+  });
+
   it("marks a failing check and a not-ready system", () => {
     const summary = makeHealthSummary({
       ready: false,

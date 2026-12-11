@@ -5,6 +5,7 @@ prevents them next time. Newest first.
 
 | Date | What went wrong | Rule going forward |
 |------|-----------------|--------------------|
+| 2026-12-11 | The demo's System health view showed two cards of permanent "—" (lag and DB queue are not measured in the browser), which read as broken. | When a backend never reports a metric, collapse its card into a one-line "not reported" note instead of drawing an empty chart. |
 | 2026-12-11 | The demo bar's `useSyncExternalStore` snapshot was `JSON.stringify(player.status())`, but `status()` reads the wall clock, so two calls in a row differed and React logged "getSnapshot should be cached" (a render loop risk). Only visible in the browser console, not in tests. | A snapshot must be cached and refreshed only from the subscribe callback. Check the console of the running demo after UI changes (Playwright `console`/`pageerror`). |
 | 2026-12-11 | The 3-column grid had no breakpoint under 1100 px: on a phone the map column was 0 px wide and the page showed only sidebars. | Screenshot every UI change at 1440, 1100 and 390 px wide; the layout stacks (top bar, map, details/alerts, layers) under 860 px. |
 | 2026-12-11 | A first-visit overlay (demo intro card) would cover markers that e2e tests click. | E2E `beforeEach` sets the dismissal key with `addInitScript`; the overlay gets its own test on a fresh page. |
