@@ -1,0 +1,66 @@
+// Zero-backend demo build (`npm run build:demo`) served by `vite preview`.
+import { expect, expectMapWithTracks, markers, openFirstTrack, stat, test } from "./fixtures";
+
+/** Seconds into the recording, from the demo bar ("12:00:31 UTC · 0:31 / 20:00"). */
+async function offsetS(bar: import("@playwright/test").Locator): Promise<number> {
+  const text = await bar.locator(".demo-bar__time").innerText();
+  const m = /·\s*(\d+):(\d{2})\s*\//.exec(text);
+  if (!m) throw new Error(`unexpected demo time: ${text}`);
+  return Number(m[1]) * 60 + Number(m[2]);
+}
+
+test.beforeEach(async ({ page }) => {
+  await page.goto("./");
+});
+
+test("map renders with replayed tracks and live counters", async ({ page }) => {
+  await expectMapWithTracks(page, 5);
+  await expect(page.locator(".conn-pill")).toHaveText("Live");
+  await expect.poll(() => stat(page, "Aircraft")).toBeGreaterThan(0);
+  await expect.poll(() => stat(page, "Vessels")).toBeGreaterThan(0);
+  // Seeded geofences come from the timeline.
+  await expect(page.locator(".geofence").first()).toBeVisible();
+});
+
+test("playback controls change speed and advance the recording clock", async ({ page }) => {
+  const bar = page.getByRole("region", { name: "Demo playback" });
+  await expect(bar).toBeVisible();
+  const speeds = bar.getByRole("group", { name: "Playback speed" });
+  // The demo starts at 4x.
+  await expect(speeds.getByRole("button", { name: "4×" })).toHaveAttribute("aria-pressed", "true");
+
+  await speeds.getByRole("button", { name: "16×" }).click();
+  await expect(speeds.getByRole("button", { name: "16×" })).toHaveAttribute("aria-pressed", "true");
+  await expect(speeds.getByRole("button", { name: "4×" })).toHaveAttribute("aria-pressed", "false");
+  const start = await offsetS(bar);
+  // 16x: ~16 recording seconds per wall second.
+  await expect.poll(() => offsetS(bar), { timeout: 5_000 }).toBeGreaterThanOrEqual(start + 20);
+
+  await speeds.getByRole("button", { name: "1×" }).click();
+  await expect(speeds.getByRole("button", { name: "1×" })).toHaveAttribute("aria-pressed", "true");
+  const slow = await offsetS(bar);
+  await page.waitForTimeout(1_500);
+  expect(await offsetS(bar)).toBeLessThanOrEqual(slow + 3);
+});
+
+test("clicking a track opens its details, and closing clears them", async ({ page }) => {
+  await expectMapWithTracks(page);
+  const details = await openFirstTrack(page);
+  await expect(details.locator(".details__title")).not.toBeEmpty();
+  await expect(details.locator(".details__row").first()).toBeVisible();
+  // The selected track is drawn with a highlighted icon.
+  await expect(markers(page).locator(".trk--selected")).toBeAttached();
+
+  await details.getByRole("button", { name: "Close details" }).click();
+  await expect(details).toBeHidden();
+  await expect(page.getByText("Select a track on the map for details")).toBeVisible();
+});
+
+test("alerts play back and select their track when clicked", async ({ page }) => {
+  await page.getByRole("button", { name: "16×" }).click();
+  const alerts = page.getByRole("list", { name: "Alerts, newest first" });
+  await expect(alerts.getByRole("button").first()).toBeVisible({ timeout: 30_000 });
+  await alerts.getByRole("button").first().click();
+  // The alerted track is selected (it may already have left the picture).
+  await expect(page.locator(".sidebar--right .details:not(.details--empty)")).toBeVisible();
+});
