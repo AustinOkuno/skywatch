@@ -12,6 +12,7 @@ embedded in the upstream payload are shifted consistently, per source format:
 - ``beast``: nothing to shift. The payload (``{"hex", "signal"}``) holds a raw
   Mode S frame with no wall-clock time, so only ``received_at`` moves (as for
   any source without a payload rebaser).
+- ``avr``: likewise; the ``@`` prefix carries a 12 MHz MLAT counter, not wall time.
 
 The shift must be a whole number of seconds so integer epoch fields stay
 integers and every timestamp moves by exactly the same amount. The input

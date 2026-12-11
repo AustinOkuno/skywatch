@@ -62,6 +62,37 @@ writer counters, alert writer counters (queued / persisted / failed / overflow),
 live track count, alerts raised, and WebSocket client counts (connected, dropped
 as too slow, rejected by the cap).
 
+### `GET /api/receiver/coverage`
+Coverage of the local ADS-B receiver (sources `sbs`, `beast`, `avr`) since the
+service started. **404** `{"detail": "no receiver configured ..."}` unless
+`RECEIVER_LAT` and `RECEIVER_LON` are both set. The receiver location itself is
+never returned.
+```json
+{"sources": ["avr", "beast", "sbs"],
+ "sector_deg": 10,
+ "rate_window_s": 60,
+ "messages_total": 18234, "positions_total": 4410, "ignored_far": 0,
+ "messages_per_s": 41.2, "positions_per_s": 9.7,
+ "max_range_m": 287123.4,
+ "last_message_at": "2026-12-01T12:00:00+00:00",
+ "sectors": [
+   {"bearing_from_deg": 0, "bearing_to_deg": 10, "positions": 312,
+    "max_range_m": 241000.5, "entity_id": "a1b2c3", "lat": 31.6, "lon": -98.4,
+    "altitude_m": 11277.6, "at": "2026-12-01T11:58:02+00:00"},
+   {"bearing_from_deg": 10, "bearing_to_deg": 20, "positions": 0,
+    "max_range_m": null, "entity_id": null, "lat": null, "lon": null,
+    "altitude_m": null, "at": null}
+ ]}
+```
+- `sectors`: always `360 / sector_deg` entries, clockwise from true north. Each
+  holds the farthest position heard in that bearing range and the aircraft,
+  position, altitude and receive time of that record (`null`s if none yet).
+- `messages_*` count every raw receiver message (identification, velocity and
+  position frames); `positions_*` count decoded positions. `*_per_s` are averages
+  over the last `rate_window_s` seconds of receive time.
+- Positions over 600 km from the receiver are counted in `ignored_far` and never
+  set a record. Statistics are in memory and reset on restart.
+
 ### `GET /healthz`
 Liveness: `{"status": "ok", "version": "0.1.0"}` whenever the process is up.
 

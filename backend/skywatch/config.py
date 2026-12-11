@@ -36,6 +36,9 @@ class Settings(BaseSettings):
     # dump1090 / readsb Beast binary output (raw Mode S frames, decoded by SkyWatch)
     beast_host: str = ""
     beast_port: int = 30005
+    # dump1090 / readsb AVR raw hex output (same frames as Beast, as text lines)
+    avr_host: str = ""
+    avr_port: int = Field(default=30002, ge=1, le=65535)
     # Receiver antenna location, used for local CPR decoding and range checks.
     # Set only in the environment / .env: never commit home coordinates.
     receiver_lat: float | None = Field(default=None, ge=-90, le=90)

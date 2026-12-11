@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from skywatch.coverage import ReceiverCoverage
 from skywatch.geofence import Geofence as FenceShape
 from skywatch.geofence import GeofenceEngine, GeofenceEvent
 from skywatch.ingest.registry import SourceEntry
@@ -140,6 +141,7 @@ class TrackingService:
         *,
         config: ServiceConfig | None = None,
         recorder: Recorder | None = None,
+        coverage: ReceiverCoverage | None = None,
         clock: Clock = utc_now,
     ) -> None:
         self.repo = repo
@@ -152,6 +154,8 @@ class TrackingService:
         self.writer = StoreWriter(repo)
         self.alert_writer = AlertWriter(repo, self._publish_alert, clock=clock)
         self.recorder = recorder
+        # Local receiver range/rate statistics; None when no receiver location is set.
+        self.coverage = coverage
         self._entries = list(sources)
         self._supervisors: dict[str, SourceSupervisor] = {}
         self._tasks: list[asyncio.Task[None]] = []
@@ -202,6 +206,10 @@ class TrackingService:
                 self.recorder.write(batch.raw)
             except OSError:
                 log.exception("recorder write failed")
+        if self.coverage is not None:
+            self.coverage.observe_message(batch.raw.source, batch.raw.received_at)
+            for obs in batch.observations:
+                self.coverage.observe(obs)
         for i, obs in enumerate(batch.observations, start=1):
             started = time.perf_counter()
             await self.handle_observation(obs)
