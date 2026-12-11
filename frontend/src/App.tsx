@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Backend } from "./api/backend";
 import { useLiveData } from "./api/live";
 import type { Alert, Geofence, LonLat, NewGeofence } from "./api/types";
@@ -42,6 +42,13 @@ export default function App({ backend }: { backend: Backend }) {
     // Keep the view in the URL so it survives a reload and can be linked to.
     const url = `${window.location.pathname}${window.location.search}${v === "health" ? HEALTH_HASH : ""}`;
     window.history.replaceState(null, "", url);
+  }, []);
+
+  // Follow links and manual edits of the hash (#health) while the page is open.
+  useEffect(() => {
+    const onHashChange = () => setView(initialView());
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
   }, []);
 
   const geofences = useGeofences(api, data.connection.status === "open");

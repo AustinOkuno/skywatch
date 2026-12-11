@@ -83,3 +83,18 @@ test("toggles to the system health view, polls only while it is shown", async ()
   expect(window.location.hash).toBe("");
   expect(screen.getByTestId("map")).toBeInTheDocument();
 });
+
+test("switches view when the URL hash changes", async () => {
+  const { backend } = fakeBackend();
+  render(<App backend={backend} />);
+  act(() => {
+    window.location.hash = "#health";
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  expect(screen.getByRole("button", { name: "System health" })).toHaveAttribute("aria-pressed", "true");
+  act(() => {
+    window.location.hash = "";
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  expect(screen.getByRole("button", { name: "Map" })).toHaveAttribute("aria-pressed", "true");
+});
