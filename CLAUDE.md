@@ -12,7 +12,7 @@ module (rules + ML anomaly detection, fault injection, measured metrics).
 - `backend/` — Python 3.11+ package `skywatch` (FastAPI, SQLAlchemy 2 async + psycopg 3, PostgreSQL)
 - `frontend/` — React 19 + TypeScript + Vite + react-leaflet
 - `docs/` — architecture, lessons, metrics
-- `.github/workflows/ci.yml` — lint, typecheck, tests (Postgres service), docker build
+- `.github/workflows/ci.yml` — lint, typecheck, tests + coverage gates (Postgres service), e2e, docker build
 
 ## Commands
 Backend (from `backend/`):
@@ -22,6 +22,14 @@ Backend (from `backend/`):
 
 Frontend (from `frontend/`):
 - `npm ci && npm run lint && npm run typecheck && npm test && npm run build`
+- Coverage gates: `npm run coverage` (vitest thresholds in `vite.config.ts`);
+  backend `pytest --cov=skywatch` (`fail_under` in `pyproject.toml`).
+- E2E (Playwright, `e2e/`): `npm run e2e` runs the demo build, mock mode and the
+  real stack (backend replaying `tests/fixtures/texas_sample.jsonl`; needs Postgres
+  at `E2E_DATABASE_URL`, default db `skywatch_e2e_app`, and `backend/.venv` or
+  `SKYWATCH_PYTHON`). `E2E_SKIP_STACK=1` skips the stack. Ports 8611/5611-5613.
+  Browsers: preinstalled via `PLAYWRIGHT_BROWSERS_PATH` or `E2E_CHROMIUM=<path>`;
+  CI runs `npx playwright install --with-deps chromium`. Always `--trace off`.
 
 ## Conventions
 - All source adapters yield the normalized `Observation` model; nothing downstream
