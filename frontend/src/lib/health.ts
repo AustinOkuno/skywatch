@@ -227,7 +227,11 @@ export class HealthRecorder {
     if (!cur || cur.status !== status) this.since.set(name, { status, at });
   }
 
-  summary(sources: readonly SourceHealth[], checks?: HealthSummary["checks"]): HealthSummary {
+  /**
+   * `backendChecks: false` reports only the sources check (for the demo, which
+   * has no database or writer to vouch for).
+   */
+  summary(sources: readonly SourceHealth[], { backendChecks = true } = {}): HealthSummary {
     const now = this.now();
     this.bucket(now);
     const bucketMs = this.bucketS * 1000;
@@ -261,12 +265,10 @@ export class HealthRecorder {
     });
     const enabled = sources.filter((s) => s.status !== "disabled");
     const notDown = enabled.filter((s) => s.status !== "down").map((s) => s.name);
-    const defaultChecks: HealthSummary["checks"] = {
-      database: { ok: true },
-      writer: { ok: true, running: true },
-      sources: { ok: notDown.length > 0, enabled: enabled.map((s) => s.name), not_down: notDown },
-    };
-    const allChecks = checks ?? defaultChecks;
+    const sourcesCheck = { ok: notDown.length > 0, enabled: enabled.map((s) => s.name), not_down: notDown };
+    const allChecks: HealthSummary["checks"] = backendChecks
+      ? { database: { ok: true }, writer: { ok: true, running: true }, sources: sourcesCheck }
+      : { sources: sourcesCheck };
     return {
       now: new Date(now).toISOString(),
       started_at: new Date(this.startedAt).toISOString(),

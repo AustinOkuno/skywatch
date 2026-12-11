@@ -162,6 +162,7 @@ describe("DemoSession REST answers", () => {
     expect(summary.buckets.at(-1)?.lag_p50_ms).toBeNull(); // not recorded in the demo
     expect(summary.sources.map((s) => s.name)).toEqual(["aisstream"]);
     expect(summary.ready).toBe(true);
+    expect(Object.keys(summary.checks)).toEqual(["sources"]); // no DB in the demo
   });
 
   it("validates the timeline shape", () => {

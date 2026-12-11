@@ -174,7 +174,8 @@ export function demoApi(session: DemoSession): ApiClient {
     },
     getAlerts: (limit = 100) => ok(session.state.alerts.slice(0, limit)),
     getSources: () => ok(Object.values(session.state.sources)),
-    getHealthSummary: () => ok(session.health.summary(Object.values(session.state.sources))),
+    getHealthSummary: () =>
+      ok(session.health.summary(Object.values(session.state.sources), { backendChecks: false })),
   };
 }
 
