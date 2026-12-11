@@ -5,6 +5,7 @@ The contract is documented in ``docs/API.md``.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import logging
@@ -22,6 +23,7 @@ from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from starlette.websockets import WebSocketState
 
 from skywatch import __version__
+from skywatch.api.limits import BodySizeLimit
 from skywatch.config import Settings, get_settings
 from skywatch.ingest.registry import build_sources
 from skywatch.integrity.rules import RulesConfig
@@ -34,6 +36,11 @@ from skywatch.store import init_db
 from skywatch.store.repository import Repository, make_engine
 
 log = logging.getLogger(__name__)
+
+# Postgres ``integer`` primary keys: a larger path id would be a DB error (500).
+MAX_DB_ID = 2**31 - 1
+WS_TRY_AGAIN_LATER = 1013
+WS_MESSAGE_TOO_BIG = 1009
 
 
 def load_rules(path: str) -> RulesConfig:
@@ -101,11 +108,15 @@ def create_app(
 
     app = FastAPI(title="SkyWatch", version=__version__, lifespan=lifespan)
     app.state.metrics = metrics
+    app.add_middleware(BodySizeLimit, max_bytes=settings.max_request_body_bytes)
     origins = [o.strip() for o in settings.cors_origins.split(",") if o.strip()]
     if origins:
         app.add_middleware(
             CORSMiddleware,
             allow_origins=origins,
+            # No cookies or auth headers are used: never let a (possibly
+            # wildcard) origin list make credentialed cross-site requests.
+            allow_credentials=False,
             allow_methods=["GET", "POST", "DELETE"],
             allow_headers=["Content-Type"],
         )
@@ -148,12 +159,16 @@ def create_app(
     @app.post("/api/geofences", response_model=Geofence, status_code=201)
     async def create_geofence(request: Request, body: GeofenceCreate) -> Geofence:
         service = svc(request)
+        if len(await service.repo.list_geofences()) >= settings.max_geofences:
+            raise HTTPException(409, f"geofence limit reached ({settings.max_geofences})")
         fence = await service.repo.create_geofence(body)
         service.fence_changed(fence)
         return fence
 
     @app.delete("/api/geofences/{geofence_id}", status_code=204)
-    async def delete_geofence(request: Request, geofence_id: int) -> None:
+    async def delete_geofence(
+        request: Request, geofence_id: Annotated[int, PathParam(ge=1, le=MAX_DB_ID)]
+    ) -> None:
         service = svc(request)
         if not await service.repo.delete_geofence(geofence_id):
             raise HTTPException(404, "geofence not found")
@@ -177,32 +192,70 @@ def create_app(
     @app.websocket("/ws/live")
     async def live(ws: WebSocket) -> None:
         service: TrackingService = ws.app.state.service
-        await ws.accept()
-        queue = service.broadcaster.subscribe()
+        broadcaster = service.broadcaster
+        if broadcaster.client_count >= settings.ws_max_clients:
+            # Before accept(): the handshake is refused (HTTP 403) at no cost.
+            broadcaster.rejected_clients += 1
+            await ws.close(code=WS_TRY_AGAIN_LATER, reason="too many clients")
+            return
+        queue = broadcaster.subscribe()  # no await since the check: no race
         try:
-            await ws.send_json(
-                {
-                    "type": "snapshot",
-                    "tracks": [t.model_dump(mode="json") for t in service.current_tracks()],
-                }
-            )
-            for h in service.source_health():
-                await ws.send_json({"type": "source", "source": h.to_dict()})
-            while True:
-                message = await queue.get()
-                if message.get("type") == "_dropped":
-                    await ws.close(code=1013, reason="client too slow")
-                    return
-                await ws.send_json(message)
-        except WebSocketDisconnect:
-            pass
+            await ws.accept()
+            sender = asyncio.create_task(_send_live(ws, service, queue))
+            reader = asyncio.create_task(_drain_client(ws, settings.ws_max_message_bytes))
+            try:
+                await asyncio.wait({sender, reader}, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                for task in (sender, reader):
+                    task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError, Exception):
+                        await task
         finally:
-            service.broadcaster.unsubscribe(queue)
+            broadcaster.unsubscribe(queue)
             if ws.client_state == WebSocketState.CONNECTED:
                 with contextlib.suppress(Exception):
                     await ws.close()
 
     return app
+
+
+async def _send_live(
+    ws: WebSocket, service: TrackingService, queue: asyncio.Queue[dict[str, Any]]
+) -> None:
+    """Snapshot + source health, then every broadcast message until dropped."""
+    with contextlib.suppress(WebSocketDisconnect):
+        await ws.send_json(
+            {
+                "type": "snapshot",
+                "tracks": [t.model_dump(mode="json") for t in service.current_tracks()],
+            }
+        )
+        for h in service.source_health():
+            await ws.send_json({"type": "source", "source": h.to_dict()})
+        while True:
+            message = await queue.get()
+            if message.get("type") == "_dropped":
+                await ws.close(code=WS_TRY_AGAIN_LATER, reason="client too slow")
+                return
+            await ws.send_json(message)
+
+
+async def _drain_client(ws: WebSocket, max_bytes: int) -> None:
+    """Read (and discard) what the client sends; close on an oversized frame.
+
+    The protocol is server-push only. Reading keeps inbound frames from piling
+    up in the server's buffers and notices a disconnect immediately.
+    """
+    while True:
+        message = await ws.receive()
+        if message["type"] == "websocket.disconnect":
+            return
+        text = message.get("text")
+        data = message.get("bytes")
+        size = len(text.encode()) if isinstance(text, str) else len(data or b"")
+        if size > max_bytes:
+            await ws.close(code=WS_MESSAGE_TOO_BIG, reason="message too big")
+            return
 
 
 def __getattr__(name: str) -> FastAPI:

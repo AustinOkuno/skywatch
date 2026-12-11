@@ -340,6 +340,7 @@ type/rule, per-observation processing latency (p50/p95/p99) and WebSocket client
 | `skywatch_observation_processing_seconds` | histogram | |
 | `skywatch_ws_clients` | gauge | |
 | `skywatch_ws_dropped_clients_total` | counter | |
+| `skywatch_ws_rejected_clients_total` | counter | |
 
 Most values are read from the service's existing counters when Prometheus
 scrapes (a custom collector), so `/metrics` and `/api/stats` always agree. Each

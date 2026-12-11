@@ -95,6 +95,7 @@ class Broadcaster:
         self._clients: set[asyncio.Queue[dict[str, Any]]] = set()
         self._max_queue = max_queue
         self.dropped_clients = 0
+        self.rejected_clients = 0  # refused by the /ws/live connection cap
 
     def subscribe(self) -> asyncio.Queue[dict[str, Any]]:
         q: asyncio.Queue[dict[str, Any]] = asyncio.Queue(self._max_queue)
@@ -347,6 +348,7 @@ class TrackingService:
             "alerts_raised": self.alerts_raised,
             "ws_clients": self.broadcaster.client_count,
             "ws_dropped_clients": self.broadcaster.dropped_clients,
+            "ws_rejected_clients": self.broadcaster.rejected_clients,
         }
 
     # ------------------------------------------------------------------ geofences

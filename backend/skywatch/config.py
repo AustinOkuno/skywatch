@@ -53,6 +53,14 @@ class Settings(BaseSettings):
     seed_geofences_file: str = "examples/geofences_texas.json"
     cors_origins: str = "http://localhost:5173"
 
+    # Abuse bounds for the public API (docs/API.md, docs/SECURITY.md).
+    ws_max_clients: int = Field(default=200, ge=1)
+    # Clients never need to send anything on /ws/live; a larger frame closes it (1009).
+    ws_max_message_bytes: int = Field(default=4096, ge=1)
+    max_request_body_bytes: int = Field(default=256 * 1024, ge=1024)
+    # Every enabled fence is tested against every observation: cap how many exist.
+    max_geofences: int = Field(default=200, ge=1)
+
     @field_validator("receiver_lat", "receiver_lon", mode="before")
     @classmethod
     def _blank_is_none(cls, v: object) -> object:
