@@ -10,6 +10,11 @@ const BLANK_TILE = Buffer.from(
   "base64",
 );
 
+/** CARTO tile hosts (a/b/c/d.basemaps.cartocdn.com), matched on the hostname only. */
+export function isTileHost(hostname: string): boolean {
+  return hostname === "basemaps.cartocdn.com" || hostname.endsWith(".basemaps.cartocdn.com");
+}
+
 export const test = base.extend<{ offHostRequests: string[] }>({
   offHostRequests: [
     async ({ context }, use) => {
@@ -19,7 +24,7 @@ export const test = base.extend<{ offHostRequests: string[] }>({
         (route) => {
           const url = route.request().url();
           blocked.push(url);
-          if (url.includes("basemaps.cartocdn.com")) {
+          if (isTileHost(new URL(url).hostname)) {
             return route.fulfill({ status: 200, contentType: "image/png", body: BLANK_TILE });
           }
           return route.abort("blockedbyclient");
