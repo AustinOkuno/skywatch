@@ -344,6 +344,10 @@ type/rule, per-observation processing latency (p50/p95/p99) and WebSocket client
 | `skywatch_ws_clients` | gauge | |
 | `skywatch_ws_dropped_clients_total` | counter | |
 | `skywatch_ws_rejected_clients_total` | counter | |
+| `skywatch_receiver_max_range_meters` (only with `RECEIVER_LAT/LON`) | gauge | `sector` (start bearing, 0-350) |
+| `skywatch_receiver_range_max_meters` | gauge | |
+| `skywatch_receiver_rate_per_second` (60 s window) | gauge | `kind` (message, position) |
+| `skywatch_receiver_events_total` | counter | `kind` (message, position, ignored_far) |
 
 Most values are read from the service's existing counters when Prometheus
 scrapes (a custom collector), so `/metrics` and `/api/stats` always agree. Each

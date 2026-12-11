@@ -60,6 +60,7 @@ class ServiceCollector(Collector):
         yield from self._writer(service)
         yield from self._alerts(service)
         yield from self._websocket(service)
+        yield from self._receiver(service)
 
     @staticmethod
     def _sources(service: TrackingService) -> Iterator[Metric]:
@@ -184,6 +185,41 @@ class ServiceCollector(Collector):
         yield clients
         yield dropped
         yield rejected
+
+    @staticmethod
+    def _receiver(service: TrackingService) -> Iterator[Metric]:
+        cov = service.coverage
+        if cov is None:  # no RECEIVER_LAT/LON: no receiver series at all
+            return
+        now = service.clock()
+        ranges = GaugeMetricFamily(
+            f"{PREFIX}_receiver_max_range_meters",
+            "Farthest position heard by the local receiver per bearing sector "
+            "(label = sector start, degrees true)",
+            labels=["sector"],
+        )
+        for i, r in enumerate(cov.sector_ranges()):
+            ranges.add_metric([str(i * cov.sector_deg)], r)
+        overall = GaugeMetricFamily(
+            f"{PREFIX}_receiver_range_max_meters", "Farthest position heard in any sector"
+        )
+        overall.add_metric([], cov.max_range_m_overall)
+        rate = GaugeMetricFamily(
+            f"{PREFIX}_receiver_rate_per_second",
+            "Local receiver rate over the sliding window, by kind (message, position)",
+            labels=["kind"],
+        )
+        rate.add_metric(["message"], cov.messages_per_s(now))
+        rate.add_metric(["position"], cov.positions_per_s(now))
+        totals = CounterMetricFamily(
+            f"{PREFIX}_receiver_events",
+            "Local receiver messages and positions counted for coverage",
+            labels=["kind"],
+        )
+        totals.add_metric(["message"], cov.messages_total)
+        totals.add_metric(["position"], cov.positions_total)
+        totals.add_metric(["ignored_far"], cov.ignored_far)
+        yield from (ranges, overall, rate, totals)
 
 
 class AppMetrics:

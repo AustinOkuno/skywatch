@@ -25,6 +25,7 @@ from starlette.websockets import WebSocketState
 from skywatch import __version__
 from skywatch.api.limits import BodySizeLimit
 from skywatch.config import Settings, get_settings
+from skywatch.coverage import ReceiverCoverage
 from skywatch.ingest.registry import build_sources
 from skywatch.integrity.rules import RulesConfig
 from skywatch.models import EntityKind
@@ -77,7 +78,17 @@ async def build_service(settings: Settings) -> TrackingService:
         build_sources(settings),
         config=ServiceConfig(rules=rules, retention=timedelta(hours=settings.retention_hours)),
         recorder=recorder,
+        coverage=build_coverage(settings),
     )
+
+
+def build_coverage(settings: Settings) -> ReceiverCoverage | None:
+    """Coverage stats when ``RECEIVER_LAT/LON`` are set (and valid), else None."""
+    try:
+        location = settings.receiver_location
+    except ValueError:
+        return None  # half set: the receiver sources report this as disabled
+    return ReceiverCoverage(location) if location is not None else None
 
 
 def create_app(
@@ -188,6 +199,13 @@ def create_app(
     async def stats(request: Request) -> dict[str, Any]:
         service = svc(request)
         return {"now": service.clock().isoformat(), **service.stats()}
+
+    @app.get("/api/receiver/coverage")
+    async def receiver_coverage(request: Request) -> dict[str, Any]:
+        service = svc(request)
+        if service.coverage is None:
+            raise HTTPException(404, "no receiver configured (set RECEIVER_LAT and RECEIVER_LON)")
+        return service.coverage.snapshot(service.clock())
 
     @app.websocket("/ws/live")
     async def live(ws: WebSocket) -> None:

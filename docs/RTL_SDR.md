@@ -125,7 +125,32 @@ MLAT counter is not wall time, so the receive time is used as for Beast.
 The decoder follows Junzi Sun, *The 1090 Megahertz Riddle*
 (https://mode-s.org/1090mhz/) and is tested against the book's worked examples.
 
-## 5. Privacy: your receiver location
+## 5. Coverage statistics (range per bearing)
+
+With `RECEIVER_LAT` / `RECEIVER_LON` set, SkyWatch keeps a polar range plot of
+what your antenna hears (`skywatch/coverage.py`, pure logic): for each 10°
+bearing sector the farthest position decoded from `sbs`, `beast` or `avr`, and
+the receiver's message and position rates over the last 60 s.
+
+- REST: `GET /api/receiver/coverage` (format in `docs/API.md`; 404 without a
+  receiver location).
+- Prometheus: `skywatch_receiver_max_range_meters{sector="0".."350"}`,
+  `skywatch_receiver_range_max_meters`, `skywatch_receiver_rate_per_second{kind}`,
+  `skywatch_receiver_events_total{kind}`.
+
+Reading it: a short sector usually means something blocks that direction
+(roof, trees, hill) rather than no traffic, especially when neighbouring sectors
+reach 300+ km. Typical figures for a decent roof antenna are 250-400 km at
+airliner altitudes. Records are kept since startup; positions over 600 km are
+ignored (`ignored_far`) so a bad decode or spoofed position never sets a record.
+OpenSky and AIS data are not counted. Replaying a receiver recording with the
+location set rebuilds the plot.
+
+The endpoint and metrics never include the receiver location, but a full
+polar plot (record positions all around) outlines roughly where the antenna is.
+Don't expose the API publicly if that matters to you.
+
+## 6. Privacy: your receiver location
 
 `RECEIVER_LAT` / `RECEIVER_LON` are your home's coordinates. They are only ever
 read from the environment (or your local, git-ignored `.env`):
