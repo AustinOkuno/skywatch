@@ -48,7 +48,7 @@ export function AlertsFeed({ alerts, now, onSelect }: Props) {
                   <span className="alert__severity">{alert.severity}</span>
                   <span className="alert__type">
                     {TYPE_LABEL[alert.type]}
-                    {alert.rule ? ` · ${alert.rule}` : ""}
+                    {alert.rule ? ` · ${alert.rule.replaceAll("_", " ")}` : ""}
                   </span>
                   <time className="alert__time" dateTime={alert.created_at}>
                     {formatUtcTime(alert.created_at)}

@@ -1193,3 +1193,76 @@ input {
     display: none;
   }
 }
+
+.repo-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  color: var(--text-dim);
+  font-size: 12px;
+  text-decoration: none;
+}
+.repo-link:hover {
+  color: var(--text);
+  background: var(--bg-hover);
+}
+
+@media (max-width: 1280px) {
+  .repo-link__text {
+    display: none;
+  }
+}
+
+/* Phones and narrow tablets: stack top bar, map, details/alerts, then layers. */
+@media (max-width: 860px) {
+  .app {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 62vh auto auto;
+    grid-template-areas:
+      "top"
+      "map"
+      "right"
+      "left";
+    height: auto;
+    min-height: 100vh;
+    overflow: visible;
+  }
+  .topbar {
+    flex-wrap: wrap;
+    gap: 8px 10px;
+    padding: 8px 12px;
+  }
+  .brand h1 {
+    font-size: 14px;
+  }
+  .stats {
+    margin: 0;
+    order: 3;
+    width: 100%;
+  }
+  .stat {
+    flex: 1;
+    justify-content: center;
+    padding: 3px 6px;
+  }
+  .topbar__right {
+    margin-left: auto;
+  }
+  .clock {
+    display: none;
+  }
+  .sidebar {
+    overflow: visible;
+  }
+  .sidebar--left,
+  .sidebar--right {
+    border: 0;
+    border-top: 1px solid var(--border);
+  }
+  .health-area {
+    grid-row: 2 / -1;
+  }
+}

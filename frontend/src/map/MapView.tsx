@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   CircleMarker,
   MapContainer,
@@ -13,6 +13,7 @@ import {
 import type { LatLngTuple } from "leaflet";
 import "leaflet/dist/leaflet.css";
 import type { Geofence, HistoryPoint, LonLat, Track } from "../api/types";
+import { labelBox, placeLabels } from "../lib/declutter";
 import { isDimmed, trackLabel } from "../lib/tracks";
 import { trackIcon } from "./icons";
 import { ReferenceLayers } from "./ReferenceLayers";
@@ -80,6 +81,72 @@ function DrawCursor({ drawing }: { drawing: boolean }) {
     else map.doubleClickZoom.enable();
   }, [map, drawing]);
   return null;
+}
+
+/**
+ * Track markers with decluttered labels: when two callsigns would overlap on
+ * screen only the first is drawn (selected track first, then aircraft). Re-run
+ * on every zoom/pan and position update.
+ */
+function TrackMarkers({
+  tracks,
+  selectedKey,
+  showLabels,
+  drawing,
+  now,
+  onSelectTrack,
+}: Pick<MapViewProps, "tracks" | "selectedKey" | "showLabels" | "drawing" | "now" | "onSelectTrack">) {
+  const map = useMap();
+  const [viewSeq, setViewSeq] = useState(0);
+  useMapEvents({
+    zoomend: () => setViewSeq((n) => n + 1),
+    moveend: () => setViewSeq((n) => n + 1),
+    resize: () => setViewSeq((n) => n + 1),
+  });
+
+  const labelled = useMemo(() => {
+    if (!showLabels) return new Set<string>();
+    const rank = (t: Track) => (t.track_key === selectedKey ? 0 : t.kind === "aircraft" ? 1 : 2);
+    const order = [...tracks].sort((a, b) => rank(a) - rank(b));
+    const size = map.getSize();
+    const boxes = order.flatMap((t) => {
+      const p = map.latLngToContainerPoint([t.lat, t.lon]);
+      if (p.x < -50 || p.y < -50 || p.x > size.x + 50 || p.y > size.y + 50) return [];
+      return [labelBox(t.track_key, trackLabel(t), p.x, p.y)];
+    });
+    return placeLabels(boxes);
+    // viewSeq: recompute after the map moves (the projection changes, not the inputs).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [map, tracks, selectedKey, showLabels, viewSeq]);
+
+  return (
+    <>
+      {tracks.map((t) => {
+        const isSelected = t.track_key === selectedKey;
+        return (
+          <Marker
+            key={t.track_key}
+            position={[t.lat, t.lon]}
+            zIndexOffset={isSelected ? 1000 : 0}
+            title={trackLabel(t)}
+            icon={trackIcon({
+              kind: t.kind,
+              headingDeg: t.heading_deg,
+              dimmed: isDimmed(t, now),
+              selected: isSelected,
+              label: isSelected || labelled.has(t.track_key) ? trackLabel(t) : null,
+            })}
+            eventHandlers={{
+              click: () => {
+                if (!drawing) onSelectTrack(t.track_key);
+              },
+            }}
+            keyboard={false}
+          />
+        );
+      })}
+    </>
+  );
 }
 
 /** All Leaflet rendering lives here so the rest of the UI is testable in jsdom. */
@@ -164,29 +231,14 @@ export default function MapView(props: MapViewProps) {
         />
       )}
 
-      {tracks.map((t) => {
-        const isSelected = t.track_key === selectedKey;
-        return (
-          <Marker
-            key={t.track_key}
-            position={[t.lat, t.lon]}
-            zIndexOffset={isSelected ? 1000 : 0}
-            icon={trackIcon({
-              kind: t.kind,
-              headingDeg: t.heading_deg,
-              dimmed: isDimmed(t, now),
-              selected: isSelected,
-              label: showLabels || isSelected ? trackLabel(t) : null,
-            })}
-            eventHandlers={{
-              click: () => {
-                if (!drawing) props.onSelectTrack(t.track_key);
-              },
-            }}
-            keyboard={false}
-          />
-        );
-      })}
+      <TrackMarkers
+        tracks={tracks}
+        selectedKey={selectedKey}
+        showLabels={showLabels}
+        drawing={drawing}
+        now={now}
+        onSelectTrack={props.onSelectTrack}
+      />
     </MapContainer>
   );
 }
