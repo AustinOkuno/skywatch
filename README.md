@@ -437,7 +437,7 @@ skywatch/
 │   ├── hooks/                 # useGeofences, useTrackHistory, useNow
 │   └── mock/                  # VITE_MOCK=1 in-browser backend
 ├── ops/                       # Prometheus config, Grafana provisioning + dashboard
-├── docs/                      # ARCHITECTURE, API, METRICS, LESSONS, RESUME, screenshots
+├── docs/                      # ARCHITECTURE, API, METRICS, LESSONS, screenshots
 ├── docker-compose.yml         # db + backend + frontend; `observability` profile: Prometheus + Grafana
 └── .github/workflows/ci.yml
 ```
