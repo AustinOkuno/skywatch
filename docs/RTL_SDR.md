@@ -24,23 +24,24 @@ The usual install on Raspberry Pi OS / Debian is the wiedehopf install script
 
 ```bash
 docker run -d --name readsb --device /dev/bus/usb \
-  -p 30003:30003 -p 30005:30005 \
+  -p 30002:30002 -p 30003:30003 -p 30005:30005 \
   ghcr.io/sdr-enthusiasts/docker-readsb-protobuf:latest
 ```
 
 Make sure network output is on. The relevant readsb options are:
 
 ```
---net --net-sbs-port 30003 --net-bo-port 30005
+--net --net-ro-port 30002 --net-sbs-port 30003 --net-bo-port 30005
 ```
 
-(`dump1090-fa` uses the same default ports: `--net-sbs-port 30003 --net-bo-port 30005`.)
+(`dump1090-fa` uses the same default ports and option names.)
 
 Check it works from the SkyWatch machine:
 
 ```bash
 nc 192.168.1.50 30003 | head      # SBS: readable CSV lines starting with MSG
 nc 192.168.1.50 30005 | xxd | head # Beast: binary, lots of 1a 33 ...
+nc 192.168.1.50 30002 | head      # AVR: hex lines like *8D4840D6202CC371C32CE0576098;
 ```
 
 readsb/dump1090 is the only thing talking to the USB stick; SkyWatch only
@@ -51,7 +52,7 @@ connects over TCP, so the receiver can be on another machine.
 In `.env` (never in the repo):
 
 ```bash
-SKYWATCH_SOURCES=opensky,aisstream,beast   # or sbs instead of beast
+SKYWATCH_SOURCES=opensky,aisstream,beast   # or sbs / avr instead of beast
 BEAST_HOST=192.168.1.50
 BEAST_PORT=30005
 # Optional, recommended for Beast: where your antenna is (see "Privacy" below)
@@ -59,8 +60,9 @@ RECEIVER_LAT=
 RECEIVER_LON=
 ```
 
-Or for the text feed: `SBS_HOST=192.168.1.50`, `SBS_PORT=30003`. Use one of
-the two for the same receiver, not both: every report would arrive twice with
+Or for the decoded text feed: `SBS_HOST=192.168.1.50`, `SBS_PORT=30003`; or for
+the raw hex text feed: `AVR_HOST=192.168.1.50`, `AVR_PORT=30002`. Use one of
+them for the same receiver, not several: every report would arrive twice with
 slightly different receive times, so it would not be dropped as a duplicate.
 
 The Sources panel in the UI shows `beast` as connected, its message count and
@@ -69,9 +71,10 @@ its `parse_errors` (frames that failed the CRC check or were malformed). If
 
 To capture a session for later replay, set `RECORD_DIR` (or run
 `skywatch record`): each Beast long frame is stored as
-`{"hex": "8D4840D6...", "signal": 143}`.
+`{"hex": "8D4840D6...", "signal": 143}`; each AVR line is stored verbatim
+(`"*8D4840D6...;"`).
 
-## 4. SBS (30003) or Beast (30005)?
+## 4. SBS (30003), Beast (30005) or AVR (30002)?
 
 | | SBS-1 / BaseStation (`sbs`) | Beast binary (`beast`) |
 |---|---|---|
@@ -86,7 +89,25 @@ To capture a session for later replay, set `RECORD_DIR` (or run
 Pick **Beast** if you want SkyWatch to see and record exactly what the radio
 heard; pick **SBS** for the simplest setup.
 
-### What the Beast decoder handles (and doesn't)
+**AVR** (`avr`, port 30002) carries the same raw frames as Beast, as one hex
+line per frame, and goes through the same decoder (same CRC check, same
+per-aircraft state, same results; a test feeds both adapters the same frames
+and compares). Use it when the decoder only offers port 30002, or when you
+want to read a recording with your eyes. Accepted lines:
+
+```
+*8D4840D6202CC371C32CE0576098;              plain frame
+@0000003A5B1C8D4840D6202CC371C32CE0576098;  12 hex digits of 12 MHz MLAT counter + frame
+```
+
+Upper- or lower-case hex, CRLF or LF. Short (56-bit) frames are skipped
+before recording (counted as `short_frames` on the source object) because the
+decoder only uses DF17/18 long frames. Anything else (no prefix, missing `;`,
+wrong length, non-hex) counts as a `parse_errors`. Lines longer than 256 bytes
+are dropped without dropping the connection. AVR has no signal level, and the
+MLAT counter is not wall time, so the receive time is used as for Beast.
+
+### What the Beast / AVR decoder handles (and doesn't)
 
 - DF17 and DF18 (CF=0) ADS-B with a valid CRC. No bit-error correction.
 - Identification (TC 1-4), airborne position (TC 9-18 barometric altitude in

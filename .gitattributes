@@ -1,2 +1,3 @@
 docs/LESSONS.md merge=union
 *.bin binary
+avr_capture.txt -text

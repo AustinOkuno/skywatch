@@ -8,7 +8,7 @@ see [API.md](API.md). For measured detector performance see [METRICS.md](METRICS
 
 | Component | File | Role | I/O? |
 |---|---|---|---|
-| Source adapters | `skywatch/ingest/{opensky,aisstream,sbs,beast}.py` (+ `modes.py` decoder), `skywatch/replay/source.py` | `stream()` raw messages from upstream; `parse()` them into `Observation`s | yes (`stream`), no (`parse`) |
+| Source adapters | `skywatch/ingest/{opensky,aisstream,sbs,beast,avr}.py` (+ `modes.py` decoder, `adsb.py` shared ADS-B state), `skywatch/replay/source.py` | `stream()` raw messages from upstream; `parse()` them into `Observation`s | yes (`stream`), no (`parse`) |
 | `SourceSupervisor` | `skywatch/ingest/supervisor.py` | Keeps one source running: reconnect with backoff, health status | yes |
 | Registry | `skywatch/ingest/registry.py` | Builds sources from settings; missing config → `disabled` entry | no |
 | `Recorder` | `skywatch/replay/recorder.py` | Appends raw messages to rotating JSONL | yes (files) |
@@ -36,7 +36,7 @@ RawMessage(source: str, received_at: datetime, payload: Any)  # payload = exactl
 ```
 
 One OpenSky poll response, one aisstream JSON message, one SBS CSV line, or one
-Beast long frame (`{"hex", "signal"}`).
+Beast long frame (`{"hex", "signal"}`), or one AVR line (`"*8D...;"`).
 This is what the recorder writes, so a recording can be re-parsed later by
 newer adapter code.
 
@@ -47,7 +47,7 @@ and validated on construction:
 
 | Field | Notes |
 |---|---|
-| `source` | `opensky`, `aisstream`, `sbs`, `beast` |
+| `source` | `opensky`, `aisstream`, `sbs`, `beast`, `avr` |
 | `kind` | `aircraft` or `vessel` |
 | `entity_id` | ICAO24 hex (aircraft) or MMSI (vessel); stripped and lower-cased |
 | `observed_at` | When the position was measured. Must be tz-aware; normalised to UTC |
@@ -83,6 +83,9 @@ one track.
   checks CRC-24 and decodes DF17/18 identification, airborne position (CPR) and
   velocity. Positions resolve from an even/odd pair (≤ 10 s), else locally
   against the last position or the receiver location. Details: `docs/RTL_SDR.md`.
+- **AVR** (dump1090/readsb TCP 30002): the same raw frames as hex text lines
+  (`*<hex>;` or `@<12-hex MLAT><hex>;`). Shares the Beast decoder state
+  (`ingest/adsb.AdsbDecoder`); the recorded payload is the line itself.
 - **Replay**: reads a JSONL recording and delegates `parse()` to the real
   adapters' parsers. In the server it loops and rebases every timestamp
   (including those inside payloads) by a whole number of seconds, so the
