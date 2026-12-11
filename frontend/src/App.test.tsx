@@ -3,7 +3,7 @@ import App from "./App";
 import type { Backend } from "./api/backend";
 import type { ApiClient } from "./api/client";
 import type { LiveHandlers } from "./api/live";
-import { makeAlert, makeSource, makeTrack } from "./test/fixtures";
+import { makeAlert, makeHealthSummary, makeSource, makeTrack } from "./test/fixtures";
 
 // Leaflet doesn't render meaningfully in jsdom; replace the map with a stub
 // that exposes the props we care about.
@@ -29,6 +29,7 @@ function fakeBackend() {
     deleteGeofence: vi.fn(),
     getAlerts: vi.fn().mockResolvedValue([makeAlert()]),
     getSources: vi.fn().mockResolvedValue([makeSource()]),
+    getHealthSummary: vi.fn(() => Promise.resolve(makeHealthSummary())),
   };
   const backend: Backend = {
     api,
@@ -64,4 +65,36 @@ test("wires live data into the map, sidebars and banner", async () => {
   fireEvent.click(screen.getByText("marker aircraft:a1b2c3"));
   expect(screen.getByRole("heading", { name: "SWA1234" })).toBeInTheDocument();
   expect(api.getTrackHistory).toHaveBeenCalledWith("aircraft:a1b2c3", 30);
+});
+
+test("toggles to the system health view, polls only while it is shown", async () => {
+  const { backend, api } = fakeBackend();
+  render(<App backend={backend} />);
+  expect(api.getHealthSummary).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole("button", { name: "System health" }));
+  expect(screen.getByRole("button", { name: "System health" })).toHaveAttribute("aria-pressed", "true");
+  expect(await screen.findByTestId("health-overall")).toHaveTextContent("Healthy");
+  expect(api.getHealthSummary).toHaveBeenCalledTimes(1);
+  expect(window.location.hash).toBe("#health");
+
+  fireEvent.click(screen.getByRole("button", { name: "Map" }));
+  expect(screen.queryByTestId("health-overall")).not.toBeInTheDocument();
+  expect(window.location.hash).toBe("");
+  expect(screen.getByTestId("map")).toBeInTheDocument();
+});
+
+test("switches view when the URL hash changes", async () => {
+  const { backend } = fakeBackend();
+  render(<App backend={backend} />);
+  act(() => {
+    window.location.hash = "#health";
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  expect(screen.getByRole("button", { name: "System health" })).toHaveAttribute("aria-pressed", "true");
+  act(() => {
+    window.location.hash = "";
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  expect(screen.getByRole("button", { name: "Map" })).toHaveAttribute("aria-pressed", "true");
 });

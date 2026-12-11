@@ -7,6 +7,7 @@ import { ApiError, type ApiClient } from "../api/client";
 import type { Backend } from "../api/backend";
 import { initialLiveState, liveReducer, type LiveHandlers, type LiveState } from "../api/live";
 import type { Geofence, HistoryPoint, LiveMessage } from "../api/types";
+import { HealthRecorder } from "../lib/health";
 import {
   advance,
   initialCursor,
@@ -46,6 +47,9 @@ export class DemoSession implements DemoPlayer {
   state: LiveState = initialLiveState;
   history = new Map<string, HistoryPoint[]>();
   geofences: Geofence[];
+  /** Health history built from the replayed messages (no lag or DB numbers). */
+  readonly health: HealthRecorder;
+  private seen = new Set<string>();
   private clock: PlaybackClock;
   private cursor: Cursor = initialCursor;
   private listeners = new Set<(m: LiveMessage) => void>();
@@ -59,6 +63,7 @@ export class DemoSession implements DemoPlayer {
     private readonly now: () => number = Date.now,
   ) {
     this.clock = startClock(now(), speed);
+    this.health = new HealthRecorder(now);
     this.geofences = structuredClone(timeline.geofences);
     this.nextGeofenceId = Math.max(0, ...this.geofences.map((g) => g.id)) + 1;
   }
@@ -83,6 +88,7 @@ export class DemoSession implements DemoPlayer {
     this.cursor = cursor;
     if (cursor.loop !== prevLoop) this.history.clear();
     for (const m of messages) this.apply(m);
+    this.health.gauges(this.listeners.size, null, wall);
     for (const fn of this.statusListeners) fn();
   }
 
@@ -92,8 +98,12 @@ export class DemoSession implements DemoPlayer {
 
   private apply(m: LiveMessage) {
     this.state = liveReducer(this.state, m);
+    if (m.type === "source") this.health.status(m.source.name, m.source.status);
     if (m.type === "track") {
       const t = m.track;
+      this.health.message(t.source);
+      this.health.outcome(this.seen.has(t.track_key) ? "updated" : "new");
+      this.seen.add(t.track_key);
       const pts = this.history.get(t.track_key) ?? [];
       pts.push({
         lat: t.lat,
@@ -107,6 +117,7 @@ export class DemoSession implements DemoPlayer {
       this.history.set(t.track_key, pts);
     } else if (m.type === "remove") {
       this.history.delete(m.track_key);
+      this.seen.delete(m.track_key);
     }
     for (const fn of this.listeners) fn(m);
   }
@@ -163,6 +174,8 @@ export function demoApi(session: DemoSession): ApiClient {
     },
     getAlerts: (limit = 100) => ok(session.state.alerts.slice(0, limit)),
     getSources: () => ok(Object.values(session.state.sources)),
+    getHealthSummary: () =>
+      ok(session.health.summary(Object.values(session.state.sources), { backendChecks: false })),
   };
 }
 

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Backend } from "./api/backend";
 import { useLiveData } from "./api/live";
 import type { Alert, Geofence, LonLat, NewGeofence } from "./api/types";
@@ -6,14 +6,22 @@ import { AlertsFeed } from "./components/AlertsFeed";
 import { ConnectionBanner } from "./components/ConnectionBanner";
 import { FilterPanel } from "./components/FilterPanel";
 import { GeofencePanel } from "./components/GeofencePanel";
+import { HealthView } from "./components/HealthView";
 import { SourceHealthPanel } from "./components/SourceHealthPanel";
-import { TopBar } from "./components/TopBar";
+import { TopBar, type AppView } from "./components/TopBar";
 import { TrackDetails } from "./components/TrackDetails";
 import { useGeofences } from "./hooks/useGeofences";
+import { useHealthSummary } from "./hooks/useHealthSummary";
 import { useNow } from "./hooks/useNow";
 import { useTrackHistory } from "./hooks/useTrackHistory";
 import { countByKind, DEFAULT_FILTER, matchesFilter, type TrackFilter } from "./lib/tracks";
 import MapView, { type FlyTarget } from "./map/MapView";
+
+const HEALTH_HASH = "#health";
+
+function initialView(): AppView {
+  return typeof window !== "undefined" && window.location.hash === HEALTH_HASH ? "health" : "map";
+}
 
 export default function App({ backend }: { backend: Backend }) {
   const { api, live } = backend;
@@ -26,6 +34,22 @@ export default function App({ backend }: { backend: Backend }) {
   const [flyTo, setFlyTo] = useState<FlyTarget | null>(null);
   const [drawing, setDrawing] = useState(false);
   const [draft, setDraft] = useState<LonLat[]>([]);
+  const [view, setView] = useState<AppView>(initialView);
+  const health = useHealthSummary(api, view === "health");
+
+  const changeView = useCallback((v: AppView) => {
+    setView(v);
+    // Keep the view in the URL so it survives a reload and can be linked to.
+    const url = `${window.location.pathname}${window.location.search}${v === "health" ? HEALTH_HASH : ""}`;
+    window.history.replaceState(null, "", url);
+  }, []);
+
+  // Follow links and manual edits of the hash (#health) while the page is open.
+  useEffect(() => {
+    const onHashChange = () => setView(initialView());
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
 
   const geofences = useGeofences(api, data.connection.status === "open");
   const history = useTrackHistory(api, selectedKey);
@@ -81,7 +105,21 @@ export default function App({ backend }: { backend: Backend }) {
         alertCount={data.alerts.length}
         now={now}
         modeLabel={backend.label}
+        view={view}
+        onViewChange={changeView}
       />
+      {view === "health" && (
+        // Overlays the map and sidebars; the map stays mounted underneath so
+        // switching back does not re-create Leaflet.
+        <section className="health-area" aria-label="System health view">
+          <HealthView
+            summary={health.summary}
+            error={health.error}
+            fetchedAt={health.fetchedAt}
+            now={now}
+          />
+        </section>
+      )}
       <aside className="sidebar sidebar--left">
         <FilterPanel
           filter={filter}

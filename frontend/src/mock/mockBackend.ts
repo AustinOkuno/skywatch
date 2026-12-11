@@ -19,6 +19,7 @@ import type {
   TrackKind,
 } from "../api/types";
 import { pointInPolygon } from "../lib/geo";
+import { HealthRecorder } from "../lib/health";
 
 const TICK_MS = 1000;
 const HISTORY_STEP_S = 10;
@@ -116,6 +117,49 @@ function inTexasBox(lat: number, lon: number): boolean {
   return lat > 25.8 && lat < 36.6 && lon > -106.8 && lon < -93.4;
 }
 
+/** Deterministic pseudo-random in [0, 1) for synthetic health numbers. */
+function noise(n: number, k: number): number {
+  const x = Math.sin(n * 12.9898 + k * 78.233) * 43758.5453;
+  return x - Math.floor(x);
+}
+
+/** Scripted source availability for tick `n` (matches `updateSources`). */
+function upAt(name: string, n: number): boolean {
+  const mod = (a: number, b: number) => ((a % b) + b) % b;
+  if (name === "aisstream") return mod(n, 60) < 50;
+  if (name === "sbs-local") return mod(n, 90) < 30;
+  return name === "opensky";
+}
+
+/**
+ * One simulated second of backend health numbers: raw message counts (an
+ * OpenSky poll every 5 s carries ~250 states; SBS and AIS stream), pipeline
+ * outcomes, ingest-to-broadcast lag (higher p99 on OpenSky polls), WebSocket
+ * clients and DB writer queue depth.
+ */
+function recordHealthSecond(h: HealthRecorder, n: number, at: number, up: (name: string) => boolean) {
+  const poll = up("opensky") && n % 5 === 0;
+  const sbs = up("sbs-local") ? Math.round(32 + noise(n, 1) * 14) : 0;
+  const ais = up("aisstream") ? Math.round(7 + noise(n, 2) * 8) : 0;
+  if (poll) h.message("opensky", 1, at);
+  h.message("sbs-local", sbs, at);
+  h.message("aisstream", ais, at);
+  const states = poll ? 230 + Math.round(noise(n, 3) * 40) : 0;
+  const obs = states + sbs + ais;
+  const dup = Math.round(sbs * 0.28 + states * 0.04);
+  const fresh = n % 7 === 0 ? 1 + Math.round(noise(n, 4) * 2) : 0;
+  h.outcome("duplicate", dup, at);
+  h.outcome("new", fresh, at);
+  if (n % 11 === 0) h.outcome("late", 1 + Math.round(noise(n, 5) * 3), at);
+  if (n % 97 === 0) h.outcome("rejected", 1, at);
+  h.outcome("updated", Math.max(0, obs - dup - fresh), at);
+  for (let i = 0; i < 6; i++) h.lag(0.25 + noise(n, 10 + i) * 0.5, at);
+  if (poll) for (let i = 0; i < 3; i++) h.lag(4 + noise(n, 20 + i) * 9, at);
+  const ws = n % 600 < 420 ? 2 : 3;
+  const queue = Math.round(noise(n, 6) * 25) + (poll ? 60 + Math.round(noise(n, 7) * 80) : 0);
+  h.gauges(ws, queue, at);
+}
+
 const iso = (ms: number) => new Date(ms).toISOString();
 const delay = <T>(value: T, ms = 120) =>
   new Promise<T>((resolve) => setTimeout(() => resolve(value), ms));
@@ -129,10 +173,19 @@ class Simulation {
   private nextGeofenceId = 100;
   private tickCount = 0;
   private listeners = new Set<(m: LiveMessage) => void>();
+  readonly health: HealthRecorder;
   private timer: ReturnType<typeof setInterval> | undefined;
 
   constructor(private readonly now: () => number = Date.now) {
     const t = this.now();
+    this.health = new HealthRecorder(this.now, 10, 600, t - (3 * 3600 + 12 * 60) * 1000);
+    // Back-fill ten minutes of history so the health view is not empty at start.
+    for (let n = -600; n < 0; n++) {
+      recordHealthSecond(this.health, n, t + n * TICK_MS, (name) => upAt(name, n));
+    }
+    this.health.status("opensky", "connected", t - (2 * 3600 + 47 * 60) * 1000);
+    this.health.status("aisstream", "connected", t);
+    this.health.status("sbs-local", "connected", t);
     this.sources = new Map(
       (
         [
@@ -304,6 +357,7 @@ class Simulation {
     const n = this.tickCount;
     const nowMs = this.now();
     this.updateSources(n);
+    recordHealthSecond(this.health, n, nowMs, (name) => this.sources.get(name)?.status === "connected");
 
     for (const t of this.tracks) {
       if (n % 20 === 0) t.turn = (Math.random() - 0.5) * (t.kind === "aircraft" ? 1.5 : 0.6);
@@ -380,6 +434,7 @@ class Simulation {
       if (s.status !== "connected" && status === "connected") s.reconnects += 1;
       s.status = status;
       s.last_error = error;
+      this.health.status(name, status);
       this.emit({ type: "source", source: { ...s } });
     };
     const ais = n % 60;
@@ -417,6 +472,7 @@ export function createMockBackend(): Backend {
     },
     getAlerts: (limit = 100) => delay(sim.alerts.slice(0, limit)),
     getSources: () => delay([...sim.sources.values()].map((s) => ({ ...s }))),
+    getHealthSummary: () => delay(sim.health.summary([...sim.sources.values()])),
   };
 
   const live = (handlers: LiveHandlers) => {

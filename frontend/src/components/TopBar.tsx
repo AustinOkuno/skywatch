@@ -8,7 +8,16 @@ interface Props {
   alertCount: number;
   now: number;
   modeLabel?: string;
+  view?: AppView;
+  onViewChange?: (view: AppView) => void;
 }
+
+export type AppView = "map" | "health";
+
+const VIEWS: [AppView, string][] = [
+  ["map", "Map"],
+  ["health", "System health"],
+];
 
 const CONN_LABEL: Record<ConnectionState["status"], string> = {
   open: "Live",
@@ -16,7 +25,7 @@ const CONN_LABEL: Record<ConnectionState["status"], string> = {
   reconnecting: "Reconnecting",
 };
 
-export function TopBar({ connection, counts, alertCount, now, modeLabel }: Props) {
+export function TopBar({ connection, counts, alertCount, now, modeLabel, view, onViewChange }: Props) {
   return (
     <header className="topbar">
       <div className="brand">
@@ -29,6 +38,21 @@ export function TopBar({ connection, counts, alertCount, now, modeLabel }: Props
         <span className="brand__sub">Texas air &amp; maritime picture</span>
         {modeLabel && <span className="badge badge--mode">{modeLabel}</span>}
       </div>
+      {view && onViewChange && (
+        <nav className="view-toggle" aria-label="View">
+          {VIEWS.map(([v, label]) => (
+            <button
+              key={v}
+              type="button"
+              className={`view-toggle__btn${view === v ? " is-active" : ""}`}
+              aria-pressed={view === v}
+              onClick={() => onViewChange(v)}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
+      )}
       <dl className="stats">
         <div className="stat stat--aircraft">
           <dt>Aircraft</dt>

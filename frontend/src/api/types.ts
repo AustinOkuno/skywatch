@@ -78,3 +78,45 @@ export type LiveMessage =
   | { type: "remove"; track_key: string }
   | { type: "alert"; alert: Alert }
   | { type: "source"; source: SourceHealth };
+
+/** Pipeline decisions counted in each health bucket. */
+export type PipelineOutcome = "new" | "updated" | "late" | "duplicate" | "rejected";
+
+/** One time bucket of `GET /api/health/summary` (counts are within the bucket). */
+export interface HealthBucket {
+  start: string;
+  /** Seconds covered (bucket_s, or less for the current partial bucket). */
+  seconds: number;
+  messages: Record<string, number>;
+  messages_per_s: Record<string, number>;
+  outcomes: Record<PipelineOutcome, number>;
+  lag_p50_ms: number | null;
+  lag_p99_ms: number | null;
+  lag_samples: number;
+  ws_clients: number | null;
+  writer_queue_depth: number | null;
+}
+
+export interface HealthSource extends SourceHealth {
+  parse_errors?: number;
+  status_since: string | null;
+  uptime_s: number | null;
+}
+
+export interface HealthCheck {
+  ok: boolean;
+  [detail: string]: unknown;
+}
+
+export interface HealthSummary {
+  now: string;
+  started_at: string;
+  uptime_s: number;
+  bucket_s: number;
+  window_s: number;
+  /** Oldest first; the last one is the current, partial bucket. */
+  buckets: HealthBucket[];
+  sources: HealthSource[];
+  ready: boolean;
+  checks: Record<string, HealthCheck>;
+}
