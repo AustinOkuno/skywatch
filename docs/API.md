@@ -31,7 +31,8 @@ and `minutes` is in (0, 1440]; anything else is 422.
  "polygon": [[-97.40, 27.80], [-97.30, 27.80], [-97.30, 27.85], [-97.40, 27.85]]}
 ```
 `POST` takes the same body without `id`; returns the created object (201).
-Polygons have 3-1000 vertices.
+Polygons have 3-1000 vertices. At most `MAX_GEOFENCES` (default 200) fences can
+exist; another `POST` is 409. `DELETE` ids are in [1, 2147483647], else 422.
 
 ### `GET /api/alerts?limit=100`
 Newest first.
@@ -58,7 +59,8 @@ Health of each ingestion source.
 ### `GET /api/stats`
 Pipeline counters (received / new / updated / late / duplicate / rejected), store
 writer counters, alert writer counters (queued / persisted / failed / overflow),
-live track count, alerts raised, and WebSocket client count.
+live track count, alerts raised, and WebSocket client counts (connected, dropped
+as too slow, rejected by the cap).
 
 ### `GET /healthz`
 Liveness: `{"status": "ok", "version": "0.1.0"}` whenever the process is up.
@@ -81,8 +83,18 @@ Readiness. 200 when every check passes, otherwise 503 with the same body:
 Prometheus text exposition format. All metric names start with `skywatch_`; the
 full list is in the README's Observability section.
 
+### Limits
+- Request bodies over `MAX_REQUEST_BODY_BYTES` (default 256 KiB) are 413, whether
+  or not `Content-Length` is sent. Behind nginx the cap is `client_max_body_size 256k`.
+- Out-of-range query/path parameters (above) are 422.
+
 ## WebSocket `GET /ws/live`
 Server pushes JSON messages; the client sends nothing.
+- At most `WS_MAX_CLIENTS` (default 200) concurrent clients; further handshakes
+  are refused (HTTP 403, close code 1013) and counted in `ws_rejected_clients`.
+- A client frame over `WS_MAX_MESSAGE_BYTES` (default 4096) closes the socket with
+  1009 (the Docker image also runs uvicorn with `--ws-max-size 16384`). Smaller
+  frames are read and ignored.
 - `{"type": "snapshot", "tracks": [Track...]}` — first message after connect.
 - `{"type": "track", "track": Track}` — a track was created or updated.
 - `{"type": "remove", "track_key": "aircraft:a1b2c3"}` — track went stale.

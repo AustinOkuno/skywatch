@@ -123,7 +123,8 @@ Key design decisions:
   (CRC-24, CPR, velocity), see [docs/RTL_SDR.md](docs/RTL_SDR.md).
 
 More detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · API contract:
-[docs/API.md](docs/API.md) · Lessons log: [docs/LESSONS.md](docs/LESSONS.md)
+[docs/API.md](docs/API.md) · Security: [docs/SECURITY.md](docs/SECURITY.md) ·
+Lessons log: [docs/LESSONS.md](docs/LESSONS.md)
 
 ## Handling messy data
 
@@ -231,7 +232,7 @@ recording (`backend/tests/fixtures/texas_sample.jsonl`, 20 minutes, looped and
 shifted to the current time). Four example geofences (Port of Corpus Christi,
 Houston Ship Channel, San Antonio Intl, Galveston anchorage) are created on
 first start. The API is also exposed directly on http://localhost:8000
-(e.g. `/api/tracks`, `/api/stats`, `/healthz`, `/readyz`, `/metrics`).
+(loopback only; e.g. `/api/tracks`, `/api/stats`, `/healthz`, `/readyz`, `/metrics`).
 
 **Live feeds.** Copy `.env.example` to `.env` and set:
 
@@ -242,7 +243,7 @@ OPENSKY_CLIENT_SECRET=...
 AISSTREAM_API_KEY=...                  # free at https://aisstream.io
 SBS_HOST=192.168.1.50                  # optional dump1090/readsb receiver (port 30003)
 BEAST_HOST=192.168.1.50                # or its raw Beast output (port 30005), see docs/RTL_SDR.md
-RECORD_DIR=/data/recordings            # optional: record every raw message the server receives
+RECORD_DIR=/app/recordings             # optional: record every raw message (the image runs as uid 10001; this dir is writable)
 ```
 
 A source with missing settings shows as `disabled` with the reason in the
