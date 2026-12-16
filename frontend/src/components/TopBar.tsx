@@ -8,6 +8,8 @@ interface Props {
   alertCount: number;
   now: number;
   modeLabel?: string;
+  /** Shown instead of "Live" while connected to a non-live feed (demo replay, mock). */
+  feedLabel?: string;
   view?: AppView;
   onViewChange?: (view: AppView) => void;
 }
@@ -25,7 +27,18 @@ const CONN_LABEL: Record<ConnectionState["status"], string> = {
   reconnecting: "Reconnecting",
 };
 
-export function TopBar({ connection, counts, alertCount, now, modeLabel, view, onViewChange }: Props) {
+export function TopBar({
+  connection,
+  counts,
+  alertCount,
+  now,
+  modeLabel,
+  feedLabel,
+  view,
+  onViewChange,
+}: Props) {
+  // Connected to a replay or mock feed: say so instead of claiming "Live".
+  const replaying = connection.status === "open" && feedLabel !== undefined;
   return (
     <header className="topbar">
       <div className="brand">
@@ -83,9 +96,9 @@ export function TopBar({ connection, counts, alertCount, now, modeLabel, view, o
           </svg>
           <span className="repo-link__text">Source</span>
         </a>
-        <span className={`conn-pill conn-pill--${connection.status}`}>
+        <span className={`conn-pill conn-pill--${replaying ? "replay" : connection.status}`}>
           <span className="conn-pill__dot" aria-hidden="true" />
-          {CONN_LABEL[connection.status]}
+          {replaying ? feedLabel : CONN_LABEL[connection.status]}
         </span>
         <time className="clock mono" aria-label="UTC time">
           {formatUtcTime(now)}

@@ -71,7 +71,7 @@ test("basemap tiles all load from OpenStreetMap, with no keyed or watermarked pr
 
 test("map renders with replayed tracks and live counters", async ({ page }) => {
   await expectMapWithTracks(page, 5);
-  await expect(page.locator(".conn-pill")).toHaveText("Live");
+  await expect(page.locator(".conn-pill")).toHaveText("Replay");
   await expect.poll(() => stat(page, "Aircraft")).toBeGreaterThan(0);
   await expect.poll(() => stat(page, "Vessels")).toBeGreaterThan(0);
   // Seeded geofences come from the timeline.

@@ -7,6 +7,11 @@ export interface Backend {
   live: LiveTransport;
   /** Shown in the UI when not talking to the real backend. */
   label?: string;
+  /**
+   * Replaces "Live" on the connection pill when the data is not a live feed
+   * (demo replay, mock data), so the UI never claims live data it doesn't have.
+   */
+  feedLabel?: string;
 }
 
 export function createRealBackend(): Backend {
