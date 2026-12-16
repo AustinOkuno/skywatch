@@ -194,6 +194,55 @@ def test_kinematic_turn_ignored_when_slow() -> None:
     assert run(obs) == []
 
 
+def orbit(
+    n: int = 12, *, speed: float = 150.0, turn_dps: float = 8.0, dt: float = 30.0
+) -> list[Observation]:
+    """A constant-rate turn (e.g. a trainer orbiting) sampled every ``dt`` s, as OpenSky
+    polling delivers it. The path is flown in 1 s steps, so samples sit on the arc."""
+    out = []
+    lat, lon, heading = *START, 0.0
+    for i in range(n):
+        out.append(
+            make_obs(lat, lon, i * dt, speed_mps=speed, heading_deg=heading, altitude_m=1900.0)
+        )
+        for _ in range(int(dt)):
+            lat, lon = destination_point(lat, lon, heading, speed)
+            heading = (heading + turn_dps) % 360
+    return out
+
+
+def test_kinematic_tight_orbit_between_polls_is_silent() -> None:
+    # 240 deg of turn per 30 s poll: the chord is ~41 % of the arc flown, so distance/dt
+    # (62 m/s) is far below the true 150 m/s. The pattern behind the real-traffic false
+    # alarms (docs/METRICS.md, "Live data results"); the old two-sided check fired on it.
+    obs = orbit()
+    two_sided = RulesConfig.model_validate({"kinematic_inconsistency": {"maneuver_turn_deg": 180}})
+    assert rules(run(obs, two_sided))["kinematic_inconsistency"] >= 1
+    assert run(obs) == []
+
+
+def test_kinematic_position_jump_during_turn_still_caught() -> None:
+    # Implied > reported is impossible however the aircraft turns (chord <= arc).
+    # 10 km off the orbit: ~330 m/s implied, under position_jump's 350 m/s limit.
+    obs = orbit()
+    lat, lon = destination_point(obs[6].lat, obs[6].lon, 45.0, 10_000.0)
+    obs[6] = obs[6].model_copy(update={"lat": lat, "lon": lon})
+    events = run(obs)
+    assert any(e.rule == "kinematic_inconsistency" and "implied" in e.message for e in events)
+
+
+def test_kinematic_wrong_speed_during_turn_still_caught() -> None:
+    # x3 reported speed in a turn, at ADS-B cadence (5 s): the implied-speed check is
+    # one-sided there, the acceleration check against the trusted speed still fires.
+    # (At 30 s polling the same fault is missed: 300 m/s over 30 s is under the
+    # acceleration limit. The cost of the fix, measured in docs/METRICS.md.)
+    obs = orbit(n=40, dt=5.0)
+    obs[20] = obs[20].model_copy(update={"speed_mps": 450.0})
+    events = run(obs)
+    assert [e.rule for e in events] == ["kinematic_inconsistency"]
+    assert "acceleration" in events[0].message
+
+
 # ------------------------------------------------------------------ altitude
 def test_altitude_spike_fires_once_not_on_recovery() -> None:
     obs = straight()

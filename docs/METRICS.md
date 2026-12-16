@@ -127,3 +127,58 @@ The public-domain clip in `backend/tests/fixtures/marinecadastre/` (30 Sep 2026,
 18:00-19:00 UTC, 1,320 vessels) produced 1 alarm in 455.6 track-hours (0.002 per
 track-hour). It is a true detection: one vessel's reported positions jump 60-100 km
 within minutes.
+
+### Kinematic rule fix, tested on held-out real data
+
+**What fired.** All 4 rule false alarms were the kinematic *speed* check, not the turn-rate
+or acceleration checks. It compares the reported ground speed with the speed implied by
+straight-line distance / time between two samples. OpenSky delivers one sample per 30 s
+poll. In a tight turn, the straight line (chord) between two samples is much shorter than
+the path flown (arc): the formation near NAS Kingsville turned about 290° in 90 s and
+showed "reported 153 m/s vs implied 58 m/s".
+
+**Fix** (`kinematic_inconsistency.maneuver_turn_deg`, default 30°). When the reported
+track changes by more than 30° between two samples, the path between them is curved,
+so the chord is only a lower bound on the distance flown. The check then flags only
+implied speed *above* the reported one, which is impossible however the aircraft
+turned. On straight segments it stays two-sided. Nothing is special-cased per aircraft,
+area or callsign.
+
+**Protocol.** The recording was split by receive time: TRAIN 01:19-02:26 UTC (98.8
+track-hours) and TEST 02:26-03:34 UTC (83.7 track-hours). The threshold was swept
+over 15-180° (180° = the old behaviour) on both halves, and the alarm list of each
+run was compared with the hand-reviewed alarms above.
+
+| `maneuver_turn_deg` | TRAIN alarms (kinematic) | TRAIN / track-hour | TEST alarms (kinematic) | TEST / track-hour | TEST rule false alarms |
+|---|---:|---:|---:|---:|---:|
+| 180 (old) | 5 (2) | 0.051 | 5 (3) | 0.060 | 2 (0.024 / track-hour) |
+| 15, 20, **30** | 3 (0) | 0.030 | 3 (1) | 0.036 | **0** |
+| 45, 60, 90 | 3 (0) | 0.030 | 4 (2) | 0.048 | 1 |
+
+- **The 5 real altitude faults fire at every setting.** So does the borderline RNGR721
+  alarm, which happens on a straight track. No setting raised any alarm outside the
+  original 10.
+- **Held-out result at 30°:** rule false alarms 2 → 0 (0.024 → 0 per track-hour), all
+  alarms 0.060 → 0.036 per track-hour. Both halves together: 10 → 6 alarms
+  (0.055 → 0.033 per track-hour), every remaining one a real fault or the borderline one.
+- **How the 30° was chosen:** TRAIN can't separate 15-90°, since its only false alarms
+  (the formation, about 110-180° of turn per sample) vanish at all of them. 30° was
+  picked on physical grounds (above normal heading noise and gentle course changes)
+  before looking at TEST. TEST shows it is close to the edge: one N65587 sample turned
+  38°, so 45° or more would have kept that false alarm. With only 4 false alarms in
+  total, this is evidence, not a precise rate.
+- **Simulated benchmark unchanged:** `skywatch evaluate --seeds 10 --minutes 30` is
+  identical at 15, 30, 45 and 180°: rules recall 1.000 on all 270 injected faults,
+  0 false alarms. The simulator injects speed faults on tracks that aren't turning, so
+  this benchmark never exercises the new branch: it shows nothing broke, not that the
+  fix is free.
+- **Cost of the fix:** a reported speed that is too *high* during a turn of more than 30°
+  is no longer caught by the speed comparison. At 5 s ADS-B cadence the acceleration
+  check still catches a ×3 jump; at 30 s polling it doesn't (unit tests
+  `test_kinematic_wrong_speed_during_turn_still_caught` and the comment there).
+  Too-low speeds and impossible movement (`position_jump`, implied > reported) are
+  still caught in turns.
+- **Strict profile:** 0.476 / 0.383 → 0.446 / 0.359 alarms per track-hour
+  (TRAIN / TEST). Its remaining alarms are turn-rate (4-6 °/s) and acceleration
+  limits that are simply too tight for real aircraft, so it stays a what-if profile,
+  not a live one.

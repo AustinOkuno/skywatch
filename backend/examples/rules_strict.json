@@ -32,6 +32,7 @@
     "aircraft_turn_min_speed_mps": 30.0,
     "vessel_turn_min_speed_mps": 2.0,
     "heading_abs_tol_deg": 15.0,
+    "maneuver_turn_deg": 30.0,
     "severity": "warning"
   },
   "altitude_implausible": {
