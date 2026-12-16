@@ -356,6 +356,38 @@ def _cmd_live_report(args: argparse.Namespace) -> int:
     return 0
 
 
+# --------------------------------------------------------------------------- import-marinecadastre
+
+
+def _register_import_marinecadastre(
+    sub: argparse._SubParsersAction[argparse.ArgumentParser],
+) -> None:
+    p = sub.add_parser(
+        "import-marinecadastre",
+        help="turn a NOAA MarineCadastre AIS CSV (or clip) into a replayable recording",
+    )
+    p.add_argument("csv", type=Path, help="MarineCadastre daily CSV (decompressed) or a clip")
+    p.add_argument("--out", type=Path, required=True, help="output JSONL recording")
+    p.add_argument("--bbox", default=None, help="min_lat,min_lon,max_lat,max_lon filter")
+    p.add_argument("--start", type=_parse_dt, default=None, help="UTC start (inclusive)")
+    p.add_argument("--end", type=_parse_dt, default=None, help="UTC end (exclusive)")
+    p.set_defaults(func=_cmd_import_marinecadastre)
+
+
+def _cmd_import_marinecadastre(args: argparse.Namespace) -> int:
+    from skywatch.config import _bbox
+    from skywatch.ingest.marinecadastre import read_csv
+    from skywatch.replay.recorder import write_recording
+
+    if not args.csv.exists():
+        print(f"error: {args.csv} does not exist", file=sys.stderr)
+        return 2
+    bbox = _bbox(args.bbox) if args.bbox else None
+    n = write_recording(args.out, read_csv(args.csv, bbox=bbox, start=args.start, end=args.end))
+    print(f"wrote {n} messages to {args.out}")
+    return 0
+
+
 # --------------------------------------------------------------------------- ais-probe
 
 
@@ -601,6 +633,7 @@ _REGISTRARS: list[Callable[[argparse._SubParsersAction[argparse.ArgumentParser]]
     _register_evaluate,
     _register_live_report,
     _register_ais_probe,
+    _register_import_marinecadastre,
     _register_whatif,
     _register_bench,
     _register_export_demo,

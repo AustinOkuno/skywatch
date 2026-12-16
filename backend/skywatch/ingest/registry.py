@@ -21,6 +21,7 @@ from skywatch.ingest.aisstream import AisStreamSource
 from skywatch.ingest.avr import AvrSource
 from skywatch.ingest.base import RawMessage, Source
 from skywatch.ingest.beast import BeastSource
+from skywatch.ingest.marinecadastre import MarineCadastreParser
 from skywatch.ingest.opensky import OpenSkySource
 from skywatch.ingest.sbs import SbsSource
 from skywatch.ingest.supervisor import SourceHealth
@@ -128,6 +129,8 @@ def default_parsers() -> dict[str, Parser]:
         "opensky": OpenSkySource(_PARSE_ONLY_BBOX).parse,
         "aisstream": AisStreamSource("", _PARSE_ONLY_BBOX).parse,
         "openwaters": AisStreamSource("", _PARSE_ONLY_BBOX, name="openwaters").parse,
+        # Historical USCG NAIS CSV rows (replay only; see ingest/marinecadastre.py).
+        "marinecadastre": MarineCadastreParser().parse,
         "sbs": SbsSource("replay").parse,
         # No receiver location: replays rely on global (even/odd pair) CPR decoding.
         "beast": BeastSource("replay").parse,
