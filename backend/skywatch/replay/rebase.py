@@ -59,6 +59,13 @@ def shift_ais_time(value: str, shift: int) -> str:
     return base.strftime("%Y-%m-%d %H:%M:%S") + (m.group(2) or "") + m.group(3)
 
 
+def _rebase_marinecadastre(payload: Any, shift: int) -> Any:
+    out = dict(payload)
+    at = datetime.strptime(str(out["base_date_time"]).replace("T", " "), "%Y-%m-%d %H:%M:%S")
+    out["base_date_time"] = (at + timedelta(seconds=shift)).strftime("%Y-%m-%d %H:%M:%S")
+    return out
+
+
 def _rebase_aisstream(payload: Any, shift: int) -> Any:
     out = copy.deepcopy(payload)
     meta = out.get("MetaData")
@@ -98,6 +105,7 @@ PAYLOAD_REBASERS: dict[str, PayloadRebaser] = {
     "opensky": _rebase_opensky,
     "aisstream": _rebase_aisstream,
     "openwaters": _rebase_aisstream,  # same wire format
+    "marinecadastre": _rebase_marinecadastre,
     "sbs": _rebase_sbs,
 }
 
@@ -133,6 +141,9 @@ def payload_time(msg: RawMessage) -> datetime | None:
     try:
         if msg.source == "opensky" and isinstance(p, dict):
             return datetime.fromtimestamp(p["time"], UTC)
+        if msg.source == "marinecadastre" and isinstance(p, dict):
+            at = datetime.strptime(str(p["base_date_time"]).replace("T", " "), "%Y-%m-%d %H:%M:%S")
+            return at.replace(tzinfo=UTC)
         if msg.source in AISSTREAM_FORMAT_SOURCES and isinstance(p, dict):
             m = _AIS_TIME.match(p["MetaData"]["time_utc"])
             if m:
