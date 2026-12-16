@@ -17,7 +17,7 @@ import json
 import logging
 import sys
 from collections import Counter, defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -587,6 +587,13 @@ def _register_export_demo(sub: argparse._SubParsersAction[argparse.ArgumentParse
     p.add_argument("--out", type=Path, required=True, help="output JSON (e.g. demo.json)")
     p.add_argument("--no-faults", action="store_true", help="don't inject demonstration faults")
     p.add_argument("--seed", type=int, default=7, help="fault injection seed")
+    p.add_argument(
+        "--marinecadastre",
+        type=Path,
+        default=None,
+        help="MarineCadastre CSV clip: real ships replace the recording's AIS",
+    )
+    p.add_argument("--minutes", type=float, default=20.0, help="demo length with --marinecadastre")
     p.set_defaults(func=_cmd_export_demo)
 
 
@@ -596,7 +603,7 @@ def _cmd_export_demo(args: argparse.Namespace) -> int:
     from skywatch.demo import export_demo, load_demo_geofences, write_demo
     from skywatch.replay.recorder import read_recording
 
-    for path in (args.recording, args.geofences):
+    for path in (args.recording, args.geofences, args.marinecadastre):
         if path is not None and not path.exists():
             print(f"error: {path} does not exist", file=sys.stderr)
             return 2
@@ -609,7 +616,17 @@ def _cmd_export_demo(args: argparse.Namespace) -> int:
     if args.no_faults:
         kwargs["faults"] = None
     try:
-        export = export_demo(read_recording(args.recording), fences, **kwargs)
+        messages: Iterable[RawMessage] = read_recording(args.recording)
+        if args.marinecadastre is not None:
+            from skywatch.demo import mix_real_ships
+
+            messages, provenance, note = mix_real_ships(messages, args.marinecadastre, args.minutes)
+            kwargs.update(
+                provenance=provenance,
+                note=note,
+                recording_name=f"{args.marinecadastre.name} + {args.recording.name}",
+            )
+        export = export_demo(messages, fences, **kwargs)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

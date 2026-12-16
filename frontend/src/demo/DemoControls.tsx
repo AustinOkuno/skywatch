@@ -108,8 +108,14 @@ export function DemoIntro() {
       <h2 id="demo-intro-title">Real-time aircraft and ship tracking for Texas</h2>
       <p>
         This page replays 20 minutes of the real SkyWatch backend&apos;s output (OpenSky / ADS-B and
-        AIS parsers, dedupe, geofences, integrity checks) in your browser. The traffic is simulated
-        in the real wire formats, with faults injected on purpose.
+        AIS parsers, dedupe, geofences, integrity checks) in your browser.{" "}
+        <b>Ships are recorded real traffic</b>: U.S. Coast Guard AIS reports for 30 Sep 2026,
+        18:00&ndash;18:20 UTC (
+        <a href="https://marinecadastre.gov" target="_blank" rel="noreferrer">
+          NOAA MarineCadastre
+        </a>
+        , public domain). Aircraft are simulated in OpenSky&apos;s wire format, because live OpenSky
+        data may not be redistributed. Faults are injected on purpose and labelled.
       </p>
       <ul className="demo-intro__try">
         <li>

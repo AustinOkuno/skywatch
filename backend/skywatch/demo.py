@@ -248,6 +248,51 @@ async def _run(
     return captured
 
 
+AIS_SOURCES = frozenset({"aisstream", "openwaters", "marinecadastre"})
+
+
+def mix_real_ships(
+    simulated: Iterable[RawMessage], csv_path: Path, minutes: float
+) -> tuple[list[RawMessage], dict[str, str], str]:
+    """Real ships from a MarineCadastre clip + the simulated recording's aircraft.
+
+    Takes the first ``minutes`` of the clip, drops every AIS message from the
+    simulated recording and shifts its aircraft (whole seconds, every embedded
+    timestamp) so both start together. Returns the merged messages in receive order,
+    a provenance dict for the demo's metadata, and its human-readable note.
+    """
+    from skywatch.ingest.marinecadastre import format_time, read_csv
+    from skywatch.replay.rebase import rebase_message
+
+    ships = list(read_csv(csv_path))
+    if not ships:
+        raise ValueError(f"{csv_path} has no rows")
+    start = ships[0].received_at
+    end = start + timedelta(minutes=minutes)
+    ships = [m for m in ships if m.received_at < end]
+    aircraft = [m for m in simulated if m.source not in AIS_SOURCES]
+    if aircraft:
+        shift = timedelta(seconds=round((start - aircraft[0].received_at).total_seconds()))
+        aircraft = [rebase_message(m, shift) for m in aircraft]
+        aircraft = [m for m in aircraft if m.received_at < end]
+    merged = sorted(ships + aircraft, key=lambda m: m.received_at)
+    window = f"{format_time(start)} to {format_time(end)} UTC"
+    provenance = {
+        "ships": f"real: U.S. Coast Guard Nationwide AIS via NOAA MarineCadastre, {window}",
+        "aircraft": "simulated (OpenSky wire format)",
+        "citation": (
+            "NOAA Office for Coastal Management. (2026). Nationwide Automatic "
+            "Identification System 2026. Marine Cadastre. https://marinecadastre.gov."
+        ),
+    }
+    note = (
+        "Output of the real SkyWatch backend replaying recorded Texas traffic: ships are "
+        f"real AIS reports (USCG NAIS via NOAA MarineCadastre, public domain, {window}); "
+        "aircraft are simulated, because live OpenSky data may not be redistributed."
+    )
+    return merged, provenance, note
+
+
 def export_demo(
     messages: Iterable[RawMessage],
     geofences: Sequence[Geofence],
@@ -257,6 +302,8 @@ def export_demo(
     housekeeping_s: float = 2.0,
     source_every_s: float = 5.0,
     recording_name: str = "",
+    note: str | None = None,
+    provenance: dict[str, str] | None = None,
 ) -> DemoExport:
     """Run ``messages`` through the live service and return the demo timeline."""
     observations, received = parse_recording(messages)
@@ -290,12 +337,15 @@ def export_demo(
         "recording": recording_name,
         "raw_messages": raw_counts,
         "observations": len(observations),
-        "note": (
+        "note": note
+        or (
             "Output of the real SkyWatch backend (parsers, pipeline, geofence and "
             "integrity engines) replaying a recorded Texas feed (simulated traffic in "
             "the real OpenSky / aisstream.io wire formats)."
         ),
     }
+    if provenance:
+        meta["provenance"] = dict(provenance)
     if faults is not None:
         meta["faults"] = {
             "note": FAULT_NOTE,
