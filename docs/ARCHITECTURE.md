@@ -77,6 +77,20 @@ one track.
   `OPENSKY_CREDIT_RESERVE` (200) it polls every 5 minutes instead of running dry.
 - **aisstream.io**: WebSocket; sends the subscription (API key + bounding box) on
   connect. `PositionReport`-type messages produce observations.
+- **Open Waters AIS** (`openwaters`): the same adapter pointed at
+  `wss://ais.openwaters.io/v0/stream`, which speaks aisstream's frozen wire protocol
+  ([aiscast](https://github.com/openwatersio/aiscast) `server/stream.go`). Free personal
+  token, non-commercial use, data keeps each upstream source's licence; the map shows
+  the required "Open Waters AIS" credit whenever its vessels are on screen. Its US
+  positions come mostly via AISHub, about a minute behind, so:
+  - stale windows get a per-source allowance (`pipeline.DEFAULT_SOURCE_DELAYS`:
+    openwaters +3 min, opensky +60 s for its 30 s polls), applied identically in the
+    pipeline, the REST/SQL freshness check and the UI's dimming;
+  - `silent_receiver` also requires silence longer than 3 typical *delivery* gaps
+    (gaps >= 1 s), so a source that delivers in batches is judged by its batch cadence,
+    not by the near-zero gap between rows of one batch.
+  `skywatch ais-probe RECORDING` checks a recording against the fixed Texas coverage
+  criteria in `skywatch/probe.py`.
   `ShipStaticData` only updates a bounded MMSI → name cache. Sentinel values
   (lat 91 / lon 181, SOG 102.3, COG 360, heading 511) become "unavailable".
   `observed_at` comes from `MetaData.time_utc`, falling back to receive time.

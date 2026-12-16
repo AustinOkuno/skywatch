@@ -39,6 +39,11 @@ from skywatch.models import KNOTS_TO_MPS, EntityKind, Observation
 log = logging.getLogger(__name__)
 
 AISSTREAM_URL = "wss://stream.aisstream.io/v0/stream"
+# Open Waters AIS serves the same frozen aisstream protocol at /v0/stream
+# (https://github.com/openwatersio/aiscast, server/stream.go; host from its openapi.json).
+OPENWATERS_URL = "wss://ais.openwaters.io/v0/stream"
+# Source names whose raw payloads use the aisstream wire format.
+AISSTREAM_FORMAT_SOURCES = frozenset({"aisstream", "openwaters"})
 SUBSCRIBE_DEADLINE_S = 3.0
 # aisstream messages are ~1-2 kB of JSON. websockets' default cap is 1 MiB;
 # anything near that is not AIS, so close the connection (1009) and reconnect.

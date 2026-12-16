@@ -9,11 +9,13 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import (
+    ColumnElement,
     Row,
     Select,
     Table,
     and_,
     bindparam,
+    case,
     cast,
     delete,
     false,
@@ -29,7 +31,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 
 from skywatch.models import EntityKind, Observation
-from skywatch.pipeline import DEFAULT_STALE_WINDOWS
+from skywatch.pipeline import DEFAULT_SOURCE_DELAYS, DEFAULT_STALE_WINDOWS
 from skywatch.schemas import (
     Alert,
     AlertType,
@@ -234,6 +236,30 @@ class Repository:
     stale_windows: Mapping[EntityKind, timedelta] = field(
         default_factory=lambda: dict(DEFAULT_STALE_WINDOWS)
     )
+    source_delays: Mapping[str, timedelta] = field(
+        default_factory=lambda: dict(DEFAULT_SOURCE_DELAYS)
+    )
+
+    def _fresh(self, now: datetime, kinds: Sequence[EntityKind]) -> ColumnElement[bool]:
+        """SQL twin of :func:`skywatch.pipeline.stale_window` (kind window + source delay)."""
+        delay: ColumnElement[timedelta] | timedelta = (
+            case(
+                *((tracks.c.source == s, d) for s, d in self.source_delays.items()),
+                else_=timedelta(0),
+            )
+            if self.source_delays
+            else timedelta(0)
+        )
+        return or_(
+            false(),
+            *(
+                and_(
+                    tracks.c.kind == k.value,
+                    tracks.c.observed_at + delay >= now - self.stale_windows[k],
+                )
+                for k in kinds
+            ),
+        )
 
     async def ping(self, *, within_s: float = 2.0) -> None:
         """``SELECT 1`` within ``within_s`` seconds; raises if the DB is unreachable."""
@@ -293,13 +319,7 @@ class Repository:
         """Current tracks. Stale ones (older than their kind's window) are excluded
         unless ``include_stale``, in which case they are flagged ``stale=True``."""
         kinds = [kind] if kind is not None else list(EntityKind)
-        fresh = or_(
-            false(),
-            *(
-                and_(tracks.c.kind == k.value, tracks.c.observed_at >= now - self.stale_windows[k])
-                for k in kinds
-            ),
-        )
+        fresh = self._fresh(now, kinds)
         stmt = select(tracks, fresh.label("fresh")).where(
             tracks.c.kind.in_([k.value for k in kinds])
         )
@@ -313,13 +333,9 @@ class Repository:
     async def load_current(self, now: datetime) -> list[Observation]:
         """Non-stale current-state rows as observations, for warming the live
         pipeline after a restart."""
-        fresh = or_(
-            *(
-                and_(tracks.c.kind == k.value, tracks.c.observed_at >= now - self.stale_windows[k])
-                for k in EntityKind
-            )
+        stmt = (
+            select(tracks).where(self._fresh(now, list(EntityKind))).order_by(tracks.c.observed_at)
         )
-        stmt = select(tracks).where(fresh).order_by(tracks.c.observed_at)
         async with self.engine.connect() as conn:
             rows = (await conn.execute(stmt)).all()
         return [

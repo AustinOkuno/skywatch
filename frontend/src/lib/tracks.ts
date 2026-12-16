@@ -26,10 +26,27 @@ export function matchesFilter(track: Track, filter: TrackFilter): boolean {
  */
 export const DIM_AFTER_S: Record<TrackKind, number> = { aircraft: 30, vessel: 180 };
 
+/**
+ * Extra seconds for sources whose positions routinely arrive old (mirrors the
+ * backend's DEFAULT_SOURCE_DELAYS): OpenSky is polled every 30 s and its
+ * positions are already seconds old; Open Waters relays US AIS about a minute late.
+ */
+export const SOURCE_DELAY_S: Record<string, number> = { opensky: 45, openwaters: 120 };
+
 export function isDimmed(track: Track, nowMs: number): boolean {
   if (track.stale) return true;
   const age = ageSeconds(track.observed_at, nowMs);
-  return age !== null && age > DIM_AFTER_S[track.kind];
+  const allowance = DIM_AFTER_S[track.kind] + (SOURCE_DELAY_S[track.source] ?? 0);
+  return age !== null && age > allowance;
+}
+
+/** Attribution Open Waters requires wherever its data is shown (openwaters.io/ais/#license). */
+export const OPENWATERS_ATTRIBUTION =
+  'AIS: <a href="https://openwaters.io/ais/">Open Waters AIS</a> (per-source licences)';
+
+export function usesOpenWaters(tracks: Iterable<Pick<Track, "source">>): boolean {
+  for (const t of tracks) if (t.source === "openwaters") return true;
+  return false;
 }
 
 export function trackLabel(track: Pick<Track, "callsign" | "entity_id">): string {

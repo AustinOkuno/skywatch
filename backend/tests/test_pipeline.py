@@ -8,6 +8,7 @@ from skywatch.pipeline import (
     PipelineConfig,
     RejectReason,
     TrackPipeline,
+    stale_window,
 )
 
 T0 = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
@@ -109,14 +110,30 @@ def test_future_timestamp_beyond_skew_rejected() -> None:
 
 def test_stale_expiry_per_kind() -> None:
     p = TrackPipeline()
-    p.process(obs(0, entity_id="plane"))
-    p.process(obs(0, entity_id="123456789", kind=EntityKind.VESSEL))
+    p.process(obs(0, entity_id="plane", source="sbs"))  # sbs: no delivery allowance
+    p.process(obs(0, entity_id="123456789", kind=EntityKind.VESSEL, source="aisstream"))
     assert p.expire(T0 + timedelta(seconds=60)) == []  # exactly at the window: still live
     assert p.expire(T0 + timedelta(seconds=61)) == ["aircraft:plane"]
     assert p.get("aircraft:plane") is None
     assert p.expire(T0 + timedelta(minutes=9)) == []
     assert p.expire(T0 + timedelta(minutes=10, seconds=1)) == ["vessel:123456789"]
     assert len(p) == 0 and p.stats.expired == 2
+
+
+def test_source_delay_allowance() -> None:
+    """Polled/relayed sources get extra time before a track is called stale."""
+    p = TrackPipeline()
+    p.process(obs(0, entity_id="plane"))  # opensky: 60 s + 60 s
+    p.process(obs(0, entity_id="111111111", kind=EntityKind.VESSEL, source="openwaters"))
+    p.process(obs(0, entity_id="222222222", kind=EntityKind.VESSEL, source="aisstream"))
+    # One missed 30 s OpenSky poll plus 15 s-old positions is not stale.
+    assert p.expire(T0 + timedelta(seconds=90)) == []
+    assert p.expire(T0 + timedelta(seconds=121)) == ["aircraft:plane"]
+    # Open Waters' ~1 min relay delay must not expire a vessel aisstream would keep.
+    assert p.expire(T0 + timedelta(minutes=10, seconds=1)) == ["vessel:222222222"]
+    assert p.expire(T0 + timedelta(minutes=12)) == []
+    assert p.expire(T0 + timedelta(minutes=13, seconds=1)) == ["vessel:111111111"]
+    assert stale_window(EntityKind.VESSEL, "unknown") == timedelta(minutes=10)
 
 
 def test_updated_track_not_expired() -> None:
@@ -129,7 +146,7 @@ def test_updated_track_not_expired() -> None:
 def test_late_message_after_expiry_does_not_resurrect_track() -> None:
     p = TrackPipeline()
     p.process(obs(100))
-    p.expire(T0 + timedelta(seconds=200))
+    p.expire(T0 + timedelta(seconds=221))  # opensky: 60 s window + 60 s allowance
     assert p.process(obs(50)).outcome is Outcome.LATE
     assert p.get("aircraft:a1b2c3") is None
     # but fresh data brings it back as new

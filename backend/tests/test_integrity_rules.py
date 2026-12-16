@@ -367,3 +367,50 @@ def test_state_is_bounded_and_prunable() -> None:
     assert eng.track_count == 5
     eng.prune(T0 + timedelta(hours=1), max_age_s=60)
     assert eng.track_count == 0
+
+
+def _batched_feeds(minutes: int, ow_outage: tuple[float, float] | None = None) -> list[Observation]:
+    """aisstream streams every 0.5 s; opensky delivers 20 rows per 30 s poll; openwaters
+    relays 15 rows about once a minute (gaps 45-100 s), each row ~60 s old on arrival."""
+    out: list[Observation] = []
+    for i in range(minutes * 120):
+        out.append(make_obs(t=i * 0.5, source="aisstream", entity_id=f"v{i % 7}"))
+    for k in range(minutes * 2):
+        for r in range(20):
+            out.append(make_obs(t=k * 30.0, source="opensky", entity_id=f"a{r}"))
+    t, k = 0.0, 0
+    while t < minutes * 60:
+        if ow_outage is None or not ow_outage[0] <= t < ow_outage[1]:
+            for r in range(15):
+                o = make_obs(t=t - 60, source="openwaters", entity_id=f"w{r}")
+                out.append(o.model_copy(update={"received_at": T0 + timedelta(seconds=t)}))
+        t += (45, 100, 60, 75)[k % 4]
+        k += 1
+    return sorted(out, key=lambda o: o.received_at)
+
+
+def _silent(obs: list[Observation], cfg: RulesConfig | None = None) -> list[IntegrityEvent]:
+    eng = IntegrityEngine(cfg)
+    events: list[IntegrityEvent] = []
+    last_tick = None
+    for o in obs:
+        if last_tick is None or o.received_at - last_tick >= timedelta(seconds=1):
+            events += eng.tick(o.received_at)
+            last_tick = o.received_at
+        events += eng.process(o)
+    return [e for e in events if e.rule == "silent_receiver"]
+
+
+def test_batched_and_delayed_sources_do_not_alarm() -> None:
+    assert _silent(_batched_feeds(30)) == []
+    # Without the delivery-gap term the per-row EWMA (~0 s) leaves only the 60 s
+    # floor, and every 100 s Open Waters batch gap would alarm.
+    old = RulesConfig.model_validate({"silent_receiver": {"batch_silence_factor": 0.01}})
+    assert {e.track_key for e in _silent(_batched_feeds(30), old)} == {"source:openwaters"}
+
+
+def test_batched_source_outage_still_alarms() -> None:
+    silent = _silent(_batched_feeds(30, ow_outage=(600, 1200)))
+    assert [e.track_key for e in silent] == ["source:openwaters"]
+    gap = silent[0].details["silence_s"]
+    assert isinstance(gap, float) and 200 < gap < 420  # ~3 typical delivery gaps

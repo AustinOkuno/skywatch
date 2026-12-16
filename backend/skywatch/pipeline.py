@@ -37,6 +37,26 @@ DEFAULT_STALE_WINDOWS: Mapping[EntityKind, timedelta] = MappingProxyType(
         EntityKind.VESSEL: timedelta(minutes=10),
     }
 )
+# Extra stale-window allowance for sources whose positions routinely arrive old:
+# OpenSky is polled every 30 s and its positions are already 1-15 s old, so a
+# 60 s aircraft window would expire tracks after one missed poll; Open Waters
+# relays US AIS (via AISHub) about a minute behind.
+DEFAULT_SOURCE_DELAYS: Mapping[str, timedelta] = MappingProxyType(
+    {
+        "opensky": timedelta(seconds=60),
+        "openwaters": timedelta(minutes=3),
+    }
+)
+
+
+def stale_window(
+    kind: EntityKind,
+    source: str,
+    windows: Mapping[EntityKind, timedelta] = DEFAULT_STALE_WINDOWS,
+    source_delays: Mapping[str, timedelta] = DEFAULT_SOURCE_DELAYS,
+) -> timedelta:
+    """How old a track's latest position may get before the track is stale."""
+    return windows[kind] + source_delays.get(source, timedelta(0))
 
 
 class Outcome(StrEnum):
@@ -74,6 +94,7 @@ class PipelineConfig:
     horizon: timedelta = timedelta(minutes=10)
     future_skew: timedelta = timedelta(seconds=30)
     stale_windows: Mapping[EntityKind, timedelta] = DEFAULT_STALE_WINDOWS
+    source_delays: Mapping[str, timedelta] = DEFAULT_SOURCE_DELAYS
     dedupe_window: int = 64
     max_tracks: int = 50_000
 
@@ -239,8 +260,11 @@ class TrackPipeline:
         reported once, unless it has come back since). Also forgets dedupe
         memory that can no longer matter."""
         windows = self.config.stale_windows
+        delays = self.config.source_delays
         gone = [
-            key for key, obs in self._current.items() if now - obs.observed_at > windows[obs.kind]
+            key
+            for key, obs in self._current.items()
+            if now - obs.observed_at > stale_window(obs.kind, obs.source, windows, delays)
         ]
         for key in gone:
             del self._current[key]
@@ -249,7 +273,8 @@ class TrackPipeline:
         self._evicted.clear()
         gone.extend(k for k in evicted if k not in gone)
 
-        forget_before = now - max(self.config.horizon, *windows.values())
+        longest = max(windows.values()) + max(delays.values(), default=timedelta(0))
+        forget_before = now - max(self.config.horizon, longest)
         # Forgetting is only safe once every straggler for the track would be
         # rejected as too old anyway, i.e. its latest is behind watermark - horizon.
         # The watermark (data time) can lag ``now`` (quiet feeds, replay speed != 1);

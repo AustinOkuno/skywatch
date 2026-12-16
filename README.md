@@ -238,10 +238,11 @@ first start. The API is also exposed directly on http://localhost:8000
 **Live feeds.** Copy `.env.example` to `.env` and set:
 
 ```bash
-SKYWATCH_SOURCES=opensky,aisstream     # any of: opensky, aisstream, sbs, beast, avr, replay
+SKYWATCH_SOURCES=opensky,openwaters    # any of: opensky, aisstream, openwaters, sbs, beast, avr, replay
 OPENSKY_CLIENT_ID=...                  # optional; anonymous OpenSky gets 400 credits/day (vs 4,000)
 OPENSKY_CLIENT_SECRET=...
-AISSTREAM_API_KEY=...                  # free at https://aisstream.io
+OPENWATERS_API_KEY=...                 # free personal token: https://openwaters.io/ais/token/
+AISSTREAM_API_KEY=...                  # aisstream.io: sign-ups closed, service announced to end 2026-12-31
 SBS_HOST=192.168.1.50                  # optional dump1090/readsb receiver (port 30003)
 BEAST_HOST=192.168.1.50                # or its raw Beast output (port 30005), see docs/RTL_SDR.md
 AVR_HOST=192.168.1.50                  # or its AVR raw hex output (port 30002)
@@ -376,6 +377,7 @@ Run from `backend/` so the default relative paths resolve.
 | `skywatch simulate --out FILE [--minutes 30] [--seed 42] [--aircraft 25] [--vessels 15] [--messy] [--truth TRUTH.jsonl]` | Generate a deterministic Texas traffic recording in real OpenSky/aisstream wire formats. `--messy` adds duplicates, late delivery, drops and source outages. |
 | `skywatch record --sources opensky,aisstream --out-dir DIR [--rotate hour\|none] [--max-mb 64] [--fsync]` | Record live upstream messages to rotating JSONL for later replay. |
 | `skywatch live-report RECORDING [--json OUT]` | Summarise a real recording: per-source tracks and track-hours, data age on arrival (p50/p95/p99), pipeline duplicates and late messages, and integrity alarms per track-hour (no ground truth, so `--json` lists every alarm for review). |
+| `skywatch ais-probe RECORDING [--source openwaters] [--json]` | Check an AIS recording against the fixed Texas coverage bar (>= 25 MMSIs, >= 3 in the Houston Ship Channel and Corpus Christi boxes, median delay < 120 s); exit code 0 = pass. |
 | `skywatch replay-info PATH [--gap 60] [--late 5] [--json]` | Summarise a recording: message counts per source and type, time span, gaps, late messages, duplicates, corrupt/truncated lines. |
 | `skywatch evaluate [--seeds 3] [--minutes 30] [--rules FILE] [--no-ml] [--no-messy] [--out docs/METRICS.md] [--json FILE]` | Run the Track Integrity benchmark (train/validation/test seeds, fault injection, messy-delivery run) and write the markdown report. `docs/METRICS.md` was produced with `--seeds 10`. |
 | `skywatch export-demo --recording FILE --out demo.json [--geofences FENCES.json] [--no-faults] [--seed 7]` | Replay a recording through the live service and write the timeline the web demo plays. |
