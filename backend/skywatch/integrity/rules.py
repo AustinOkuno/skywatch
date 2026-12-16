@@ -103,6 +103,10 @@ class KinematicConfig(_RuleConfig):
     aircraft_turn_min_speed_mps: float = 30.0
     vessel_turn_min_speed_mps: float = 2.0
     heading_abs_tol_deg: float = 20.0
+    maneuver_turn_deg: float = Field(default=30.0, gt=0)
+    """Track change between two samples above which the path between them is treated
+    as curved: the straight-line (chord) distance is then only a lower bound on the
+    distance flown, so only an implied speed *above* the reported one is inconsistent."""
     severity: Severity = "warning"
 
     def abs_tol(self, kind: EntityKind) -> float:
@@ -541,7 +545,18 @@ class IntegrityEngine:
                 if on_ground and not flagged and base is not None:
                     expected = (base + v) / 2.0
                 tol = max(kc.abs_tol(obs.kind), kc.speed_rel_tol * max(expected, implied))
-                if abs(expected - implied) > tol:
+                # Chord <= arc: in a turn, distance/dt underestimates the speed flown
+                # (a 180 deg turn can end near where it started), so a reported speed
+                # well above the implied one is expected. Only implied > reported
+                # (covering more ground than the speed allows) is still a fault then.
+                turning = (
+                    obs.heading_deg is not None
+                    and prev.heading_deg is not None
+                    and abs(heading_delta_deg(prev.heading_deg, obs.heading_deg))
+                    > kc.maneuver_turn_deg
+                )
+                deviation = implied - expected if turning else abs(expected - implied)
+                if deviation > tol:
                     reasons.append(f"reported {v:.0f} m/s vs implied {implied:.0f} m/s")
                     details.update(reported_speed_mps=v, implied_speed_mps=round(implied, 2))
             if flagged and not reasons:

@@ -171,7 +171,7 @@ Lessons log: [docs/LESSONS.md](docs/LESSONS.md)
 |---|---|---|
 | `position_jump` | A point that can't be reached from the track's last position at the max speed for its kind (350 m/s aircraft, 30 m/s vessel) | warning |
 | `duplicate_id` | Two objects reporting under one ID. Each track keeps up to 3 position hypotheses ("branches"); points alternating between two live branches mean a cloned transponder | critical |
-| `kinematic_inconsistency` | Reported speed disagrees with distance/time, or impossible acceleration / turn rate | warning |
+| `kinematic_inconsistency` | Reported speed disagrees with distance/time, or impossible acceleration / turn rate. Where the track turns more than 30° between samples, only distance/time *above* the reported speed counts: a curved path is longer than its chord ([tested on real traffic](docs/METRICS.md#kinematic-rule-fix-tested-on-held-out-real-data)) | warning |
 | `altitude_implausible` | Altitude outside −500 to 20,000 m, or vertical rate above 50 m/s | warning |
 | `spoofing_cluster` | 3 or more IDs at the same position, speed and heading (neighbours dead-reckoned to the same instant) | critical |
 | `silent_receiver` | A source silent for 10x its learned cadence (min 60 s) while other sources keep delivering | warning |
