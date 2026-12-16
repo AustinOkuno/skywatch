@@ -128,6 +128,37 @@ The public-domain clip in `backend/tests/fixtures/marinecadastre/` (30 Sep 2026,
 track-hour). It is a true detection: one vessel's reported positions jump 60-100 km
 within minutes.
 
+### Full service, 1 hour, both live feeds
+
+`skywatch serve` with `opensky` and `openwaters`, PostgreSQL, recording on,
+07:43:10 to 08:44:48 UTC on 16 Dec 2026 (1:43 to 2:44 AM CST, so air traffic was light),
+on `main` at 3dd5a4c. Health, sources, stats and `/metrics` were snapshotted every 5 min.
+Command outputs and the lag histogram: [docs/evidence/live-run-20261216.md](evidence/live-run-20261216.md).
+
+| Measure | Value |
+|---|---:|
+| Sources | both `connected` at every snapshot; 0 parse errors, 0 reconnects, 0 log errors |
+| Raw messages / observations | 11,619 / 11,530 (opensky 121 polls, openwaters 11,498 messages) |
+| Recording gaps / corrupt / duplicate payloads | 0 / 0 / 0 |
+| Distinct vessels / aircraft | 716 / 29 (aircraft per poll: peak 13, median 9) |
+| Live tracks on the map (after startup) | 624-692, median 686 |
+| Ingest-to-broadcast lag, p50 / p95 / p99 | 0.19 / 0.45 / < 0.5 ms (11,339 observations) |
+| Data age (feed delay, not ours), p50 / p95 | AIS 77 / 236 s, OpenSky 5.5 / 30 s |
+| DB writer | queue depth max 2, 0 errors, 0 retries, 0 drops |
+| Integrity alarms (default rules) | 1 in 302.8 track-hours (0.0033 / track-hour) |
+
+**Lag** is the time from an observation entering the service to its WebSocket
+broadcast (pipeline, geofences, integrity rules, fan-out), from the
+`skywatch_observation_processing_seconds` histogram over the whole hour. p50 and p95 are
+interpolated inside the 0.25-0.5 ms bucket; 99.88 % of observations took at most
+0.5 ms and all at most 1 ms. It does not include the feeds' own delay (data age row).
+
+**The one alarm** is a real feed fault: a Delta airliner parked at Austin (on the
+ground, 0.06 m/s in every other row) reported one sample airborne at 31,882 m. So the
+hour had **0 rule false alarms, including 294.8 vessel track-hours of live AIS**.
+Most of the 294 geofence-entry alerts were vessels already inside a geofence when the
+service started (startup, not movement).
+
 ### Kinematic rule fix, tested on held-out real data
 
 **What fired.** All 4 rule false alarms were the kinematic *speed* check, not the turn-rate

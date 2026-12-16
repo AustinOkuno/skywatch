@@ -11,7 +11,10 @@ runs entirely in the browser, no backend or API keys.
 397 aircraft tracked from OpenSky over 2 h 15 m, and 655 vessels in a 10-minute Open Waters
 AIS probe (median delay 80 s). Tuning the kinematic rule on one half of that recording cut
 false alarms on the held-out half from 2 to 0 while keeping recall on all 270 simulated
-faults, and real USCG vessel traffic raised 0 false alarms in 455.6 track-hours.
+faults, and real USCG vessel traffic raised 0 false alarms in 455.6 track-hours. A 1-hour
+run of the full service on both live feeds broadcast each observation in 0.19 ms p50 /
+0.45 ms p95 (ingest to WebSocket, excluding feed delay), with 0 false alarms in 302.8
+track-hours.
 
 ![SkyWatch web demo at 16x: aircraft and vessels moving across Texas while geofence and integrity alerts arrive](docs/screenshots/demo.gif)
 
@@ -35,7 +38,7 @@ thresholds before deploying them.
 
 > **About the data.** Three kinds of data, kept apart everywhere:
 >
-> - **Live, recorded on 15-16 Dec 2026** with `skywatch record` on a laptop in Texas
+> - **Live, recorded on 15-16 Dec 2026** by SkyWatch on a laptop in Texas
 >   (raw recordings stay out of git, per the providers' terms):
 >   - **OpenSky ADS-B:** 2 h 15 m, 7:19-9:34 PM CST on 15 Dec (01:19-03:34 UTC),
 >     Texas bbox, 30 s polls: 263 polls with no gaps and 0 corrupt or duplicate
@@ -43,7 +46,11 @@ thresholds before deploying them.
 >   - **Open Waters AIS:** a 10-minute coverage probe (01:23-01:33 UTC) with a pass bar
 >     set beforehand: 655 vessels (308 near the Houston Ship Channel, 50 near Corpus
 >     Christi), median delay 80 s (p95 241 s). Passed.
->   - The integrity rules were run on both: see
+>   - **Full service, both feeds, 1 hour** (16 Dec, 07:43-08:44 UTC, PostgreSQL):
+>     both sources connected throughout with 0 errors, 716 vessels and 29 aircraft
+>     (2 AM), ingest-to-broadcast lag p50 0.19 ms / p95 0.45 ms (excluding the feeds'
+>     own delay), 1 alarm in 302.8 track-hours (a real altitude glitch).
+>   - The integrity rules were run on all of it: see
 >     [Live data results](docs/METRICS.md#live-data-results-real-traffic) for alarms
 >     per track-hour and a hand review of every alarm.
 > - **Real, public-domain:** a one-hour clip of U.S. Coast Guard AIS from NOAA
