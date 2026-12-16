@@ -200,3 +200,16 @@ def test_overlong_ship_name_is_a_parse_error() -> None:
     }
     assert list(src.parse(raw(msg))) == []
     assert src.parse_errors == 1
+
+
+def test_openwaters_subscription_confirmation_is_not_a_parse_error() -> None:
+    """Real first frame from Open Waters (2026-12-16 probe): a control message with
+    no MetaData, which was counted as a parse error ("missing MMSI")."""
+    line = (FIXTURE.parent / "openwaters_control.jsonl").read_text().strip()
+    src = AisStreamSource("", (25.8, -97.6, 30.0, -93.5), name="openwaters")
+    msg = RawMessage("openwaters", datetime(2026, 12, 16, 1, 23, tzinfo=UTC), json.loads(line))
+    assert list(src.parse(msg)) == []
+    assert src.parse_errors == 0
+    # A position report that really lacks its MMSI is still an error.
+    bad = RawMessage("openwaters", msg.received_at, {"MessageType": "PositionReport"})
+    assert list(src.parse(bad)) == [] and src.parse_errors == 1

@@ -207,6 +207,10 @@ class AisStreamSource:
         body_wrapper = payload.get("Message") or {}
         if not isinstance(mtype, str) or not isinstance(meta, dict):
             raise TypeError("missing MessageType/MetaData")
+        if mtype not in POSITION_TYPES and mtype not in STATIC_TYPES:
+            # Control frames (Open Waters sends {"MessageType": "SubscriptionConfirmation"}
+            # with no MetaData) and subscribed-but-unused types are not errors.
+            return None
         body = body_wrapper.get(mtype) if isinstance(body_wrapper, dict) else None
         if not isinstance(body, dict):
             body = {}
@@ -227,8 +231,6 @@ class AisStreamSource:
             if name is not None:
                 self._remember(mmsi, name)
             return None
-        if mtype not in POSITION_TYPES:
-            return None  # subscribed-but-unused types are not errors
         if body.get("Valid") is False:
             return None
 
