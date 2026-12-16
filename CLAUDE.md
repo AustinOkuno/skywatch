@@ -30,6 +30,7 @@ Frontend (from `frontend/`):
   `SKYWATCH_PYTHON`). `E2E_SKIP_STACK=1` skips the stack. Ports 8611/5611-5613.
   Browsers: preinstalled via `PLAYWRIGHT_BROWSERS_PATH` or `E2E_CHROMIUM=<path>`;
   CI runs `npx playwright install --with-deps chromium`. Always `--trace off`.
+  Tiles are stubbed; `E2E_REAL_TILES=1` fetches real OpenStreetMap tiles (needs network).
 
 ## Conventions
 - All source adapters yield the normalized `Observation` model; nothing downstream

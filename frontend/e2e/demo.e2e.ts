@@ -1,5 +1,14 @@
 // Zero-backend demo build (`npm run build:demo`) served by `vite preview`.
-import { expect, expectMapWithTracks, markers, openFirstTrack, stat, test } from "./fixtures";
+import {
+  expect,
+  expectMapWithTracks,
+  markers,
+  openFirstTrack,
+  REAL_TILES,
+  stat,
+  test,
+  TILE_HOST,
+} from "./fixtures";
 
 /** Seconds into the recording, from the demo bar ("12:00:31 UTC · 0:31 / 20:00"). */
 async function offsetS(bar: import("@playwright/test").Locator): Promise<number> {
@@ -26,6 +35,38 @@ test("intro card explains the demo and can be closed and reopened", async ({ pag
   await expect(intro).toBeHidden();
   await page.getByRole("button", { name: "About this demo" }).click();
   await expect(intro).toBeVisible();
+});
+
+test("basemap tiles all load from OpenStreetMap, with no keyed or watermarked provider", async ({
+  page,
+  offHostRequests,
+}) => {
+  const tiles: { url: string; status: number; type: string; etag: string }[] = [];
+  page.on("response", (res) => {
+    if (new URL(res.url()).hostname !== TILE_HOST) return;
+    const h = res.headers();
+    tiles.push({ url: res.url(), status: res.status(), type: h["content-type"] ?? "", etag: h.etag ?? "" });
+  });
+  // Reload so every tile request is observed from the first one.
+  await page.reload();
+  const imgs = page.locator(".basemap img.leaflet-tile");
+  await expect.poll(() => imgs.count()).toBeGreaterThan(3);
+  // Every tile image decoded (an errored <img> has naturalWidth 0).
+  await expect
+    .poll(() => imgs.evaluateAll((els) => els.filter((e) => !(e as HTMLImageElement).naturalWidth).length))
+    .toBe(0);
+  expect(tiles.length).toBeGreaterThan(3);
+  for (const t of tiles) {
+    expect(t.status, t.url).toBe(200);
+    expect(t.type, t.url).toMatch(/^image\//);
+    // CARTO's keyless placeholder tiles carry a "wm-" (watermark) etag.
+    expect(t.etag, t.url).not.toMatch(/^"?wm-/);
+  }
+  // No request ever goes to the old keyed provider, or any other tile server.
+  expect(offHostRequests.filter((u) => /(^|\.)cartocdn\.com$/.test(new URL(u).hostname))).toEqual([]);
+  expect(offHostRequests.every((u) => new URL(u).hostname === TILE_HOST)).toBe(true);
+  await expect(page.locator(".leaflet-control-attribution")).toContainText("OpenStreetMap contributors");
+  if (REAL_TILES) test.info().annotations.push({ type: "tiles", description: `${tiles.length} real tiles` });
 });
 
 test("map renders with replayed tracks and live counters", async ({ page }) => {

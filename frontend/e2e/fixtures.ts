@@ -10,10 +10,14 @@ const BLANK_TILE = Buffer.from(
   "base64",
 );
 
-/** CARTO tile hosts (a/b/c/d.basemaps.cartocdn.com), matched on the hostname only. */
+/** The basemap tile host (OpenStreetMap), matched exactly on the hostname. */
+export const TILE_HOST = "tile.openstreetmap.org";
 export function isTileHost(hostname: string): boolean {
-  return hostname === "basemaps.cartocdn.com" || hostname.endsWith(".basemaps.cartocdn.com");
+  return hostname === TILE_HOST;
 }
+
+/** E2E_REAL_TILES=1 lets basemap tiles through to the real tile server. */
+export const REAL_TILES = process.env.E2E_REAL_TILES === "1";
 
 export const test = base.extend<{ offHostRequests: string[] }>({
   offHostRequests: [
@@ -25,6 +29,7 @@ export const test = base.extend<{ offHostRequests: string[] }>({
           const url = route.request().url();
           blocked.push(url);
           if (isTileHost(new URL(url).hostname)) {
+            if (REAL_TILES) return route.continue();
             return route.fulfill({ status: 200, contentType: "image/png", body: BLANK_TILE });
           }
           return route.abort("blockedbyclient");
