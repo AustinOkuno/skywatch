@@ -280,11 +280,17 @@ npm run dev:demo             # no backend needed: replays public/demo/demo.json
 
 The public demo is the normal frontend with a demo backend that plays
 `frontend/public/demo/demo.json` in the browser (speed 1x/4x/16x, loops; `?speed=16`
-in the URL sets the start speed). That file is real backend output, regenerated with:
+in the URL sets the start speed). That file is real backend output. **Its ships are
+recorded real traffic**: 20 minutes of U.S. Coast Guard AIS reports (30 Sep 2026,
+18:00-18:20 UTC, Texas coast, ~1,300 vessels) from NOAA MarineCadastre, committed as a
+public-domain clip in `backend/tests/fixtures/marinecadastre/`. **Its aircraft are
+simulated** in OpenSky's wire format, because live OpenSky data may not be
+redistributed. Regenerate with:
 
 ```bash
 cd backend
 skywatch export-demo --recording tests/fixtures/texas_sample.jsonl \
+  --marinecadastre tests/fixtures/marinecadastre/ais-2026-09-30T18Z-texas.csv \
   --geofences examples/geofences_texas.json --out ../frontend/public/demo/demo.json
 ```
 
@@ -458,6 +464,21 @@ skywatch/
 - **Auth** on geofence create/delete and the WebSocket.
 - **Run the ML detector live** (currently offline only), with model versioning.
 - Warm the in-memory current state from the `tracks` table on restart.
+
+## Data credits
+
+- **Ships in the web demo and `backend/tests/fixtures/marinecadastre/`:** NOAA Office
+  for Coastal Management. (2026). Nationwide Automatic Identification System 2026.
+  Marine Cadastre. https://marinecadastre.gov. Data credit: U.S. Coast Guard Navigation
+  Center, NOAA Office for Coastal Management. U.S. Government material, not subject to
+  copyright in the United States (NOAA: CC0 1.0); intended for coastal and ocean
+  planning, not for navigation, regulation or enforcement. The clip is an unmodified
+  subset (rows inside the Texas box, one hour).
+- **Live AIS** (`openwaters` source): [Open Waters AIS](https://openwaters.io/ais/);
+  each upstream source keeps its own licence. No Open Waters data is stored in this repo.
+- **Live aircraft** (`opensky` source): [The OpenSky Network](https://opensky-network.org),
+  used under its terms of use for non-commercial research and education. No OpenSky data
+  is stored in this repo.
 
 ## License
 

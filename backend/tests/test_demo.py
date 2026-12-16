@@ -13,6 +13,7 @@ from skywatch.replay.recorder import read_recording
 
 FIXTURE = Path(__file__).parent / "fixtures" / "texas_sample.jsonl"
 FENCES = Path(__file__).parents[1] / "examples" / "geofences_texas.json"
+CLIP = Path(__file__).parent / "fixtures" / "marinecadastre" / "ais-2026-09-30T18Z-texas.csv"
 COMMITTED = Path(__file__).parents[2] / "frontend" / "public" / "demo" / "demo.json"
 
 
@@ -75,11 +76,21 @@ def test_without_faults_no_track_level_integrity_alerts() -> None:
 def test_cli_export_demo_writes_file(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     out = tmp_path / "demo" / "demo.json"
     rc = main(
-        ["export-demo", "--recording", str(FIXTURE), "--geofences", str(FENCES), "--out", str(out)]
-    )
+        ["export-demo", "--recording", str(FIXTURE), "--geofences", str(FENCES),
+         "--marinecadastre", str(CLIP), "--out", str(out)]
+    )  # fmt: skip
     assert rc == 0
     data = json.loads(out.read_text())
-    assert data["version"] == 1 and data["meta"]["recording"] == FIXTURE.name
+    assert data["version"] == 1 and data["meta"]["recording"] == f"{CLIP.name} + {FIXTURE.name}"
+    prov = data["meta"]["provenance"]
+    assert prov["ships"].startswith("real: U.S. Coast Guard") and "simulated" in prov["aircraft"]
+    assert prov["citation"] == (
+        "NOAA Office for Coastal Management. (2026). Nationwide Automatic "
+        "Identification System 2026. Marine Cadastre. https://marinecadastre.gov."
+    )
+    assert data["start"] == "2026-09-30T18:00:01Z" and data["duration_s"] <= 20 * 60
+    sources = {m[1]["track"]["source"] for m in data["messages"] if m[1].get("type") == "track"}
+    assert sources == {"marinecadastre", "opensky"}  # no simulated ships left
     assert "injected faults" in capsys.readouterr().out
     if COMMITTED.exists():  # the committed demo must be a fresh export (regenerate if this fails)
         assert json.loads(COMMITTED.read_text()) == data
