@@ -320,6 +320,42 @@ def _cmd_evaluate(args: argparse.Namespace) -> int:
     return 0
 
 
+# --------------------------------------------------------------------------- live-report
+
+
+def _register_live_report(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    p = sub.add_parser(
+        "live-report",
+        help="summarise a real recording: delivery, data age and integrity alarms per track-hour",
+    )
+    p.add_argument("recording", type=Path, help="JSONL recording file or directory")
+    p.add_argument("--rules", type=Path, default=None, help="RulesConfig JSON (default: built-in)")
+    p.add_argument("--alarm-window", type=float, default=60.0, help="alarm grouping gap (s)")
+    p.add_argument("--json", type=Path, default=None, help="write the full report (with alarms)")
+    p.set_defaults(func=_cmd_live_report)
+
+
+def _cmd_live_report(args: argparse.Namespace) -> int:
+    from skywatch.integrity.whatif import load_rules
+    from skywatch.livereport import live_report, render_markdown
+    from skywatch.replay.recorder import read_recording
+
+    if not args.recording.exists():
+        print(f"error: {args.recording} does not exist", file=sys.stderr)
+        return 2
+    report = live_report(
+        lambda: read_recording(args.recording),
+        load_rules(args.rules) if args.rules else None,
+        alarm_window_s=args.alarm_window,
+    )
+    command = f"skywatch live-report {args.recording.name}"
+    print(render_markdown(report, command), end="")
+    if args.json is not None:
+        args.json.parent.mkdir(parents=True, exist_ok=True)
+        args.json.write_text(json.dumps(report, indent=2) + "\n")
+    return 0
+
+
 # --------------------------------------------------------------------------- whatif
 
 
@@ -520,6 +556,7 @@ _REGISTRARS: list[Callable[[argparse._SubParsersAction[argparse.ArgumentParser]]
     _register_record,
     _register_replay_info,
     _register_evaluate,
+    _register_live_report,
     _register_whatif,
     _register_bench,
     _register_export_demo,
