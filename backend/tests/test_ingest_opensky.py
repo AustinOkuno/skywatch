@@ -12,6 +12,8 @@ from skywatch.ingest.opensky import (
     OPENSKY_TOKEN_URL,
     OpenSkyError,
     OpenSkySource,
+    credit_cost,
+    next_poll_delay,
 )
 from skywatch.models import EntityKind
 
@@ -107,6 +109,7 @@ def make(
     src = OpenSkySource(
         BBOX,
         poll_seconds=15,
+        daily_credits=100_000,  # quota floor below 15 s: tests see the raw interval
         client_id="id" if auth else "",
         client_secret="s3cret" if auth else "",
         client=client,
@@ -244,4 +247,60 @@ async def test_gzip_response_is_decoded_once() -> None:
     src, client = make(Server([resp]), FakeClock(), auth=False)
     (msg,) = await take(src, 1)
     assert msg.payload == {"time": 1, "states": []}
+    await client.aclose()
+
+
+# ---------------------------------------------------------------- credit budget
+
+
+def test_credit_cost_follows_docs_table() -> None:
+    assert credit_cost(BBOX) == 1  # default Texas bbox: 4 x 4.5 = 18 sq deg
+    assert credit_cost((0.0, 0.0, 5.0, 5.0)) == 1  # exactly 25
+    assert credit_cost((0.0, 0.0, 5.0, 5.1)) == 2
+    assert credit_cost((0.0, 0.0, 10.0, 10.0)) == 2
+    assert credit_cost((0.0, 0.0, 20.0, 20.0)) == 3
+    assert credit_cost((-90.0, -180.0, 90.0, 180.0)) == 4
+    assert credit_cost((31.0, -96.0, 27.0, -100.5)) == 1  # swapped corners
+
+
+def test_default_poll_fits_standard_quota() -> None:
+    src = OpenSkySource(BBOX, client_id="id", client_secret="s")
+    assert src.poll_seconds == 30.0
+    assert 86_400 / src.poll_seconds * src.credit_cost <= 0.75 * src.daily_credits
+
+
+def test_poll_raised_to_quota_floor(caplog: pytest.LogCaptureFixture) -> None:
+    authed = OpenSkySource(BBOX, poll_seconds=15, client_id="id", client_secret="s")
+    assert authed.daily_credits == 4_000
+    assert authed.poll_seconds == pytest.approx(21.6)
+    assert "5760 credits/day" in caplog.text
+    anon = OpenSkySource(BBOX, poll_seconds=15)
+    assert anon.daily_credits == 400
+    assert anon.poll_seconds == pytest.approx(216.0)
+    feeder = OpenSkySource(
+        BBOX, poll_seconds=15, client_id="i", client_secret="s", daily_credits=8_000
+    )
+    assert feeder.poll_seconds == 15
+
+
+def test_next_poll_delay() -> None:
+    assert next_poll_delay(None, poll_seconds=30, reserve=200) == 30
+    assert next_poll_delay(201, poll_seconds=30, reserve=200) == 30
+    assert next_poll_delay(200, poll_seconds=30, reserve=200) == 300
+    assert next_poll_delay(0, poll_seconds=600, reserve=200) == 600
+
+
+async def test_low_remaining_credits_slow_polling() -> None:
+    server = Server(
+        [
+            httpx.Response(200, json={"states": []}, headers={"X-Rate-Limit-Remaining": "3999"}),
+            httpx.Response(200, json={"states": []}, headers={"X-Rate-Limit-Remaining": "150"}),
+            httpx.Response(200, json={"states": []}, headers={"X-Rate-Limit-Remaining": "junk"}),
+        ]
+    )
+    clock = FakeClock()
+    src, client = make(server, clock)
+    await take(src, 3)
+    assert src.credits_remaining == 150  # unparseable header keeps the last value
+    assert clock.sleeps[:2] == [15, 300]
     await client.aclose()

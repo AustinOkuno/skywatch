@@ -25,7 +25,13 @@ class Settings(BaseSettings):
     opensky_client_id: str = ""
     opensky_client_secret: str = ""
     opensky_bbox: str = "27.0,-100.5,31.0,-96.0"
-    opensky_poll_seconds: float = Field(default=15.0, gt=0)
+    # 30 s fits a registered client's 4,000 credits/day for a <= 25 sq deg bbox;
+    # shorter intervals are raised to the quota floor (ingest/opensky.py).
+    opensky_poll_seconds: float = Field(default=30.0, gt=0)
+    # Daily /states credits; 0 = by tier (4,000 with credentials, 400 anonymous).
+    opensky_daily_credits: int = Field(default=0, ge=0)
+    # Below this balance (X-Rate-Limit-Remaining), poll every 5 minutes.
+    opensky_credit_reserve: int = Field(default=200, ge=0)
 
     aisstream_api_key: str = ""
     ais_bbox: str = "25.8,-97.6,30.0,-93.5"

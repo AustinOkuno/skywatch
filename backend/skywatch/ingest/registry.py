@@ -59,6 +59,8 @@ def _opensky(settings: Settings) -> Source:
         poll_seconds=settings.opensky_poll_seconds,
         client_id=settings.opensky_client_id,
         client_secret=settings.opensky_client_secret,
+        daily_credits=settings.opensky_daily_credits or None,
+        credit_reserve=settings.opensky_credit_reserve,
     )
 
 

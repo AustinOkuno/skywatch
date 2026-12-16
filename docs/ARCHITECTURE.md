@@ -68,6 +68,13 @@ one track.
   Altitude = barometric, falling back to geometric. States without a position
   are skipped silently. OAuth2 client-credentials token is cached until
   expiry and refreshed once on `401`. `429` honours `X-Rate-Limit-Retry-After-Seconds`.
+  Credit budget (OpenSky REST docs, checked 2026-12-16): one call costs 1-4 credits
+  by bbox area (`credit_cost`; the default 4° x 4.5° box costs 1), and a registered
+  client gets 4,000 `/states` credits a day (anonymous 400). The default poll is
+  30 s (2,880 credits/day); a shorter `OPENSKY_POLL_SECONDS` is raised to the quota
+  floor (21.6 s registered, 216 s anonymous; set `OPENSKY_DAILY_CREDITS` for a
+  feeder or licensed account). When `X-Rate-Limit-Remaining` drops to
+  `OPENSKY_CREDIT_RESERVE` (200) it polls every 5 minutes instead of running dry.
 - **aisstream.io**: WebSocket; sends the subscription (API key + bounding box) on
   connect. `PositionReport`-type messages produce observations.
   `ShipStaticData` only updates a bounded MMSI → name cache. Sentinel values
