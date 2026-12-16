@@ -84,7 +84,10 @@ def test_cli_export_demo_writes_file(tmp_path: Path, capsys: pytest.CaptureFixtu
     assert data["version"] == 1 and data["meta"]["recording"] == f"{CLIP.name} + {FIXTURE.name}"
     prov = data["meta"]["provenance"]
     assert prov["ships"].startswith("real: U.S. Coast Guard") and "simulated" in prov["aircraft"]
-    assert "marinecadastre.gov" in prov["citation"]
+    assert prov["citation"] == (
+        "NOAA Office for Coastal Management. (2026). Nationwide Automatic "
+        "Identification System 2026. Marine Cadastre. https://marinecadastre.gov."
+    )
     assert data["start"] == "2026-09-30T18:00:01Z" and data["duration_s"] <= 20 * 60
     sources = {m[1]["track"]["source"] for m in data["messages"] if m[1].get("type") == "track"}
     assert sources == {"marinecadastre", "opensky"}  # no simulated ships left
