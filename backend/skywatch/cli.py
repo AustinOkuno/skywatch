@@ -17,7 +17,7 @@ import json
 import logging
 import sys
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -260,6 +260,25 @@ def _cmd_replay_info(args: argparse.Namespace) -> int:
 # --------------------------------------------------------------------------- evaluate
 
 
+LIVE_MARKER = "<!-- live-data-results: maintained by hand from `skywatch live-report`; "
+LIVE_MARKER += "`skywatch evaluate` keeps everything from here down -->"
+
+
+def keep_live_section(report: str, out: Path) -> str:
+    """Append the existing hand-maintained live-data section (from LIVE_MARKER on).
+
+    ``evaluate`` regenerates the simulated benchmark; real-traffic results come from
+    recordings that are not in the repo, so they must survive a regeneration.
+    """
+    if not out.exists():
+        return report
+    old = out.read_text()
+    i = old.find(LIVE_MARKER)
+    if i < 0:
+        return report
+    return report.rstrip("\n") + "\n\n" + old[i:]
+
+
 def _register_evaluate(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     p = sub.add_parser("evaluate", help="benchmark Track Integrity on simulated traffic")
     p.add_argument("--seeds", type=int, default=3, help="seeds per split (train/val/test)")
@@ -305,7 +324,7 @@ def _cmd_evaluate(args: argparse.Namespace) -> int:
         command += f" --rules {args.rules}"
     report = render_report(result, command)
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(report)
+    args.out.write_text(keep_live_section(report, args.out))
     if args.json is not None:
         args.json.parent.mkdir(parents=True, exist_ok=True)
         args.json.write_text(json.dumps(result.to_dict(), indent=2, default=str) + "\n")
@@ -332,6 +351,8 @@ def _register_live_report(sub: argparse._SubParsersAction[argparse.ArgumentParse
     p.add_argument("--rules", type=Path, default=None, help="RulesConfig JSON (default: built-in)")
     p.add_argument("--alarm-window", type=float, default=60.0, help="alarm grouping gap (s)")
     p.add_argument("--json", type=Path, default=None, help="write the full report (with alarms)")
+    p.add_argument("--start", type=_parse_dt, default=None, help="UTC start (inclusive, received)")
+    p.add_argument("--end", type=_parse_dt, default=None, help="UTC end (exclusive, received)")
     p.set_defaults(func=_cmd_live_report)
 
 
@@ -343,12 +364,24 @@ def _cmd_live_report(args: argparse.Namespace) -> int:
     if not args.recording.exists():
         print(f"error: {args.recording} does not exist", file=sys.stderr)
         return 2
+    start, end = args.start, args.end
+
+    def messages() -> Iterator[RawMessage]:
+        # A time slice (e.g. tune on the first half, test on the second) by receive time.
+        for m in read_recording(args.recording):
+            if (start is None or m.received_at >= start) and (end is None or m.received_at < end):
+                yield m
+
     report = live_report(
-        lambda: read_recording(args.recording),
+        messages,
         load_rules(args.rules) if args.rules else None,
         alarm_window_s=args.alarm_window,
     )
     command = f"skywatch live-report {args.recording.name}"
+    if start is not None:
+        command += f" --start {start.isoformat()}"
+    if end is not None:
+        command += f" --end {end.isoformat()}"
     print(render_markdown(report, command), end="")
     if args.json is not None:
         args.json.parent.mkdir(parents=True, exist_ok=True)

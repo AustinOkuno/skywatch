@@ -25,13 +25,29 @@ formations, impossible kinematics and silent receivers. It is measured against
 seeded fault injection, and you can replay any recording against new rule
 thresholds before deploying them.
 
-> **About the data.** Everything shown and measured here comes from a
-> deterministic traffic simulator (`skywatch simulate`) that writes messages in
-> the exact OpenSky and aisstream.io wire formats. The live OpenSky and
-> aisstream adapters are built and tested against those services' documented
-> formats and recorded fixtures, but they have not been run against the live
-> services yet: the development sandbox could not reach them. Live capture is
-> done with `skywatch record` (see [CLI reference](#cli-reference)).
+> **About the data.** Three kinds of data, kept apart everywhere:
+>
+> - **Live, recorded on 15-16 Dec 2026** with `skywatch record` on a laptop in Texas
+>   (raw recordings stay out of git, per the providers' terms):
+>   - **OpenSky ADS-B:** 2 h 15 m, 7:19-9:34 PM CST on 15 Dec (01:19-03:34 UTC),
+>     Texas bbox, 30 s polls: 263 polls with no gaps and 0 corrupt or duplicate
+>     payloads, 397 distinct aircraft (peak 118 per poll, median 85), 264 API credits.
+>   - **Open Waters AIS:** a 10-minute coverage probe (01:23-01:33 UTC) with a pass bar
+>     set beforehand: 655 vessels (308 near the Houston Ship Channel, 50 near Corpus
+>     Christi), median delay 80 s (p95 241 s). Passed.
+>   - The integrity rules were run on both: see
+>     [Live data results](docs/METRICS.md#live-data-results-real-traffic) for alarms
+>     per track-hour and a hand review of every alarm.
+> - **Real, public-domain:** a one-hour clip of U.S. Coast Guard AIS from NOAA
+>   MarineCadastre (30 Sep 2026), used for the web demo's ships and as a test fixture:
+>   1 alarm in 455.6 vessel track-hours, reviewed as a true detection.
+> - **Simulated:** the Track Integrity benchmark (270 injected faults), the
+>   performance numbers and the web demo's aircraft come from a deterministic
+>   simulator (`skywatch simulate`) that writes the exact OpenSky and AIS wire formats.
+>
+> Not validated live: aisstream.io (it stopped new sign-ups and shuts down on
+> 31 Dec 2026; no key was available), the SBS/Beast receiver inputs, and a
+> multi-day run.
 
 ![SkyWatch demo with an aircraft selected: track details, source health, geofences and integrity alerts](docs/screenshots/demo.png)
 
