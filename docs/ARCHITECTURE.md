@@ -75,8 +75,10 @@ one track.
   floor (21.6 s registered, 216 s anonymous; set `OPENSKY_DAILY_CREDITS` for a
   feeder or licensed account). When `X-Rate-Limit-Remaining` drops to
   `OPENSKY_CREDIT_RESERVE` (200) it polls every 5 minutes instead of running dry.
-- **aisstream.io**: WebSocket; sends the subscription (API key + bounding box) on
-  connect. `PositionReport`-type messages produce observations.
+- **aisstream.io** (deprecated: it closed sign-ups and shuts down on 31 Dec 2026):
+  WebSocket; sends the subscription (API key + bounding box) on connect.
+  `PositionReport`-type messages produce observations. Kept because Open Waters
+  speaks the same protocol through this adapter.
 - **Open Waters AIS** (`openwaters`): the same adapter pointed at
   `wss://ais.openwaters.io/v0/stream`, which speaks aisstream's frozen wire protocol
   ([aiscast](https://github.com/openwatersio/aiscast) `server/stream.go`). Free personal
@@ -313,6 +315,8 @@ happens when an alert fires.
   with expiry and history windows.
 - **Retention by `DELETE`.** Pruning deletes rows older than `RETENTION_HOURS`.
   Time-partitioned tables would be cheaper at high volume.
-- **Simulated validation only.** All detector metrics come from the simulator.
-  Live OpenSky/aisstream adapters are tested against documented formats and
-  recorded fixtures, not yet against live sessions.
+- **Mostly simulated validation.** Precision and recall come from the simulator,
+  since real traffic has no ground truth. The OpenSky and Open Waters adapters were
+  run live once (2 h 15 m and a 10-minute probe) and the rules were reviewed alarm by
+  alarm on that data ([METRICS](METRICS.md#live-data-results-real-traffic)); there is no
+  multi-day run yet.

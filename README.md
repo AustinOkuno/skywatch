@@ -7,16 +7,24 @@
 **Live demo: https://austinokuno.github.io/skywatch/** —
 runs entirely in the browser, no backend or API keys.
 
+**Validated live** on real Texas traffic ([details](docs/METRICS.md#live-data-results-real-traffic)):
+397 aircraft tracked from OpenSky over 2 h 15 m, and 655 vessels in a 10-minute Open Waters
+AIS probe (median delay 80 s). Tuning the kinematic rule on one half of that recording cut
+false alarms on the held-out half from 2 to 0 while keeping recall on all 270 simulated
+faults, and real USCG vessel traffic raised 0 false alarms in 455.6 track-hours.
+
 ![SkyWatch web demo at 16x: aircraft and vessels moving across Texas while geofence and integrity alerts arrive](docs/screenshots/demo.gif)
 
-*The web demo at 16x speed. It replays real backend output: the bundled 20-minute
-recording run through SkyWatch's parsers, pipeline, geofence and integrity engines
-(`skywatch export-demo`), with a few faults injected for demonstration so integrity
-alerts appear. Map tiles were blocked where this was captured; the live demo shows a basemap.*
+*The live web demo at 16x speed, captured from the deployed page. It replays real
+backend output: the bundled 20-minute recording run through SkyWatch's parsers, pipeline,
+geofence and integrity engines (`skywatch export-demo`), with a few faults injected for
+demonstration so integrity alerts appear.*
 
 SkyWatch is a real-time air and maritime tracker for Texas. It ingests aircraft
 positions (OpenSky Network REST, or a local dump1090/readsb SBS-1 feed) and ship
-positions (AIS via aisstream.io), normalises them into one model, cleans up the
+positions (AIS: [Open Waters AIS](https://openwaters.io/ais/) live, NOAA MarineCadastre
+recordings for replay; the aisstream.io adapter is deprecated, since that service closed
+sign-ups and shuts down on 31 Dec 2026), normalises them into one model, cleans up the
 duplicates, late messages and outages that real feeds produce, stores history
 in PostgreSQL, and streams live tracks and alerts to a React map over a WebSocket.
 On top of that sits a **Track Integrity** module: physics-based rules plus an
@@ -56,10 +64,12 @@ the alert feed (geofence entries/exits plus integrity alerts on the injected fau
 
 ## Features
 
-- **Four source adapters, one model.** OpenSky (OAuth2 client credentials or
-  anonymous, honours `429` retry-after), aisstream.io WebSocket, SBS-1 TCP
-  (dump1090/readsb, for an RTL-SDR receiver), and a replay source that plays a
-  recording back as if it were live. Every adapter emits the same `Observation`
+- **Many sources, one model.** OpenSky (OAuth2 client credentials or
+  anonymous, honours `429` retry-after), Open Waters AIS WebSocket (live ships),
+  SBS-1 / Beast / AVR TCP (dump1090/readsb, for an RTL-SDR receiver), NOAA
+  MarineCadastre CSV import, and a replay source that plays a recording back as if
+  it were live. The aisstream.io WebSocket adapter remains but is deprecated (the
+  service shuts down on 31 Dec 2026); Open Waters speaks the same wire protocol. Every adapter emits the same `Observation`
   (UTC timestamps, metres, m/s, degrees).
 - **Messy-data pipeline.** Duplicates (including the same report from two
   sources), late and out-of-order messages, future timestamps, stale tracks and
@@ -85,10 +95,13 @@ the alert feed (geofence entries/exits plus integrity alerts on the injected fau
 flowchart LR
     subgraph Sources
         OS[OpenSky REST poll]
-        AIS[aisstream.io WebSocket]
+        AIS[Open Waters AIS WebSocket<br/>live ships]
         SBS[dump1090 SBS-1 TCP]
+        MC[NOAA MarineCadastre CSV<br/>recorded USCG AIS]
         RP[Replay JSONL]
     end
+
+    MC -- import-marinecadastre --> RP
 
     OS & AIS & SBS & RP --> SUP[SourceSupervisor<br/>backoff + health]
     SUP -- raw messages --> REC[(Recorder<br/>rotating JSONL)]
@@ -397,7 +410,7 @@ Run from `backend/` so the default relative paths resolve.
 | Command | What it does |
 |---|---|
 | `skywatch simulate --out FILE [--minutes 30] [--seed 42] [--aircraft 25] [--vessels 15] [--messy] [--truth TRUTH.jsonl]` | Generate a deterministic Texas traffic recording in real OpenSky/aisstream wire formats. `--messy` adds duplicates, late delivery, drops and source outages. |
-| `skywatch record --sources opensky,aisstream --out-dir DIR [--rotate hour\|none] [--max-mb 64] [--fsync]` | Record live upstream messages to rotating JSONL for later replay. |
+| `skywatch record --sources opensky,openwaters --out-dir DIR [--rotate hour\|none] [--max-mb 64] [--fsync]` | Record live upstream messages to rotating JSONL for later replay. |
 | `skywatch live-report RECORDING [--json OUT]` | Summarise a real recording: per-source tracks and track-hours, data age on arrival (p50/p95/p99), pipeline duplicates and late messages, and integrity alarms per track-hour (no ground truth, so `--json` lists every alarm for review). |
 | `skywatch ais-probe RECORDING [--source openwaters] [--json]` | Check an AIS recording against the fixed Texas coverage bar (>= 25 MMSIs, >= 3 in the Houston Ship Channel and Corpus Christi boxes, median delay < 120 s); exit code 0 = pass. |
 | `skywatch import-marinecadastre CSV --out REC.jsonl [--bbox ...] [--start ...] [--end ...]` | Turn a NOAA MarineCadastre (USCG Nationwide AIS) daily CSV or clip into a replayable recording (source `marinecadastre`). Historical, public-domain data; `received_at` = report time, so replays show zero data age. |
@@ -447,7 +460,7 @@ skywatch/
 │   │   ├── api/app.py         # FastAPI REST + /ws/live + /healthz, /readyz, /metrics
 │   │   ├── observability.py   # Prometheus collector/histograms, readiness checks
 │   │   ├── health.py          # 10-minute rolling health history (pure ring buffer)
-│   │   ├── ingest/            # opensky, aisstream, sbs adapters; supervisor; registry
+│   │   ├── ingest/            # opensky, aisstream/openwaters, sbs, beast, avr, marinecadastre; supervisor
 │   │   ├── store/             # SQLAlchemy Core tables, repository, batched writer
 │   │   ├── replay/            # recorder, replay source, timestamp rebase
 │   │   ├── integrity/         # rules, features, ml, faults, evaluate, benchmark, whatif
@@ -473,8 +486,8 @@ skywatch/
 - **Home-lab ADS-B:** RTL-SDR + readsb on a Raspberry Pi feeding the existing
   SBS source, then a real recording to re-run the integrity benchmark on
   non-simulated data.
-- **Live-feed validation:** capture OpenSky and aisstream sessions with
-  `skywatch record` and add them as regression fixtures.
+- **Longer live validation:** a multi-day OpenSky + Open Waters run (the first
+  live run is in [METRICS](docs/METRICS.md#live-data-results-real-traffic)).
 - **Alembic migrations** instead of `create_all` at startup.
 - **PostGIS** for geofence and history queries instead of Python point-in-polygon.
 - **Auth** on geofence create/delete and the WebSocket.

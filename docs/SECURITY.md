@@ -9,7 +9,8 @@ issues.
 **Assets**
 - Availability of the ingest path and the live map (the main product).
 - Integrity of stored tracks, alerts and geofences (PostgreSQL).
-- Secrets: `OPENSKY_CLIENT_SECRET`, `AISSTREAM_API_KEY`, the database password,
+- Secrets: `OPENSKY_CLIENT_SECRET`, `OPENWATERS_API_KEY` (and the deprecated
+  `AISSTREAM_API_KEY`), the database password,
   and the receiver location (`RECEIVER_LAT/LON`, often a home address). These
   only come from the environment / `.env` (git-ignored), never the repo.
 - Browsers of people viewing the map (XSS would run in their session).
@@ -18,7 +19,7 @@ issues.
 | Input | Who controls it | Main risks |
 |-------|-----------------|------------|
 | OpenSky REST (`states/all`) | Remote service / network path | Huge or compressed-bomb bodies, malformed rows, hostile strings |
-| aisstream.io WebSocket | Remote service; AIS itself is unauthenticated radio | Huge frames, free-text ship names (XSS), spoofed positions |
+| Open Waters AIS WebSocket (aisstream.io wire protocol; the aisstream.io service itself is deprecated) | Remote service; AIS itself is unauthenticated radio | Huge frames, free-text ship names (XSS), spoofed positions |
 | SBS (30003) / Beast (30005) TCP | Anyone on the LAN who can reach or impersonate the receiver | Endless lines, garbage frames, spoofed aircraft |
 | Replay / recording files | Local operator | Treated as trusted, but go through the same parsers |
 | Browser clients (REST + `/ws/live`) | Anyone who can reach the port | Oversized bodies, parameter abuse, connection floods, write access to geofences |

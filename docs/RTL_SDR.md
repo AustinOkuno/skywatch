@@ -52,7 +52,7 @@ connects over TCP, so the receiver can be on another machine.
 In `.env` (never in the repo):
 
 ```bash
-SKYWATCH_SOURCES=opensky,aisstream,beast   # or sbs / avr instead of beast
+SKYWATCH_SOURCES=opensky,openwaters,beast  # or sbs / avr instead of beast
 BEAST_HOST=192.168.1.50
 BEAST_PORT=30005
 # Optional, recommended for Beast: where your antenna is (see "Privacy" below)

@@ -1,6 +1,6 @@
 services:
   db:
-    image: postgres:16
+    image: public.ecr.aws/docker/library/postgres:16
     environment:
       POSTGRES_USER: skywatch
       # Dev default; set POSTGRES_PASSWORD in .env for anything shared.
