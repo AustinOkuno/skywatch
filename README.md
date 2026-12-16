@@ -64,6 +64,22 @@ thresholds before deploying them.
 > 31 Dec 2026; no key was available), the SBS/Beast receiver inputs, and a
 > multi-day run.
 
+**Live, 16 Dec 2026** (the 1-hour run above, OpenSky + Open Waters, real OpenStreetMap tiles):
+
+| Texas overview, both feeds (08:44 UTC) | Houston Ship Channel, a vessel selected |
+|---|---|
+| ![Live map: 13 aircraft and 669 vessels across Texas, both sources connected](docs/screenshots/live/live-overview.png) | ![Live map zoomed on the Houston Ship Channel with vessel GREEN DIAMOND selected](docs/screenshots/live/live-vessel-houston.png) |
+| **An aircraft selected** | **System health view** |
+| ![Live map with an aircraft selected and its details panel](docs/screenshots/live/live-aircraft.png) | ![System health view during the live run](docs/screenshots/live/live-health.png) |
+
+<details><summary>Basemap before and after the switch to OpenStreetMap</summary>
+
+| Before: CARTO tiles without a key (live mode, 16 Dec 07:04 UTC) | After: the deployed demo on OpenStreetMap tiles |
+|---|---|
+| ![CARTO tiles showing an API KEY REQUIRED watermark](docs/screenshots/live/demo-before-carto.png) | ![Deployed demo with OpenStreetMap tiles and a Replay badge](docs/screenshots/live/demo-after-osm.png) |
+
+</details>
+
 ![SkyWatch demo with an aircraft selected: track details, source health, geofences and integrity alerts](docs/screenshots/demo.png)
 
 *The demo with an aircraft selected: details, source health, the example geofences and
