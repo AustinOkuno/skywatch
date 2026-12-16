@@ -476,6 +476,10 @@ skywatch/
   subset (rows inside the Texas box, one hour).
 - **Live AIS** (`openwaters` source): [Open Waters AIS](https://openwaters.io/ais/);
   each upstream source keeps its own licence. No Open Waters data is stored in this repo.
+- **Basemap:** © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors
+  (ODbL), standard tiles from tile.openstreetmap.org under the
+  [OSMF tile usage policy](https://operations.osmfoundation.org/policies/tiles/), darkened
+  with a CSS filter.
 - **Live aircraft** (`opensky` source): [The OpenSky Network](https://opensky-network.org),
   used under its terms of use for non-commercial research and education. No OpenSky data
   is stored in this repo.

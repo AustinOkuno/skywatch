@@ -43,9 +43,13 @@ export interface MapViewProps {
 // Framed on the San Antonio–Houston–Corpus Christi triangle where most traffic is.
 const TEXAS_CENTER: LatLngTuple = [29.0, -96.8];
 const TEXAS_ZOOM = 7;
-const TILE_URL = "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png";
-const TILE_ATTRIBUTION =
-  '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>';
+// OpenStreetMap's standard tiles: keyless, allowed for low-traffic sites with
+// attribution and a Referer (https://operations.osmfoundation.org/policies/tiles/).
+// CARTO stopped serving keyless raster tiles on 25 Sep 2026 (they now carry an
+// "API KEY REQUIRED" watermark). The dark look is a CSS filter (.basemap).
+export const TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+export const TILE_ATTRIBUTION =
+  '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
 
 const toLatLng = ([lon, lat]: LonLat): LatLngTuple => [lat, lon];
 
@@ -186,7 +190,13 @@ export default function MapView(props: MapViewProps) {
       worldCopyJump
     >
       <ReferenceLayers />
-      <TileLayer url={TILE_URL} attribution={TILE_ATTRIBUTION} subdomains="abcd" maxZoom={19} />
+      <TileLayer
+        url={TILE_URL}
+        attribution={TILE_ATTRIBUTION}
+        maxZoom={19}
+        className="basemap"
+        referrerPolicy="strict-origin-when-cross-origin"
+      />
       <DataAttribution text={OPENWATERS_ATTRIBUTION} show={usesOpenWaters(tracks)} />
       <ClickHandler
         drawing={drawing}

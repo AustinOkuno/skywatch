@@ -40,7 +40,7 @@ an authenticating reverse proxy in front of nginx for anything shared.
 |---|----------|------|---------|--------|-----|
 | 1 | Medium | API | No authentication on `POST/DELETE /api/geofences` | Accepted | Documented above; count and body caps (#4, #5) bound the damage; backend port loopback-only (#11) |
 | 2 | Medium | Docker | Backend image ran as root | Fixed | `USER 10001`; HEALTHCHECK unchanged (no root needed); writable `/app/recordings` for `RECORD_DIR` |
-| 3 | Medium | nginx | No CSP or security headers | Fixed | CSP (`script-src 'self'`, tiles `https://*.basemaps.cartocdn.com`, `connect-src 'self'` for `/api` + `/ws`, `frame-ancestors 'none'`), `nosniff`, `Referrer-Policy`, `X-Frame-Options`, `Permissions-Policy`, `server_tokens off` |
+| 3 | Medium | nginx | No CSP or security headers | Fixed | CSP (`script-src 'self'`, tiles `https://tile.openstreetmap.org`, `connect-src 'self'` for `/api` + `/ws`, `frame-ancestors 'none'`), `nosniff`, `Referrer-Policy`, `X-Frame-Options`, `Permissions-Policy`, `server_tokens off` |
 | 4 | Medium | API | Uvicorn has no request-body limit | Fixed | `BodySizeLimit` middleware: 413 over 256 KiB, with or without `Content-Length`; nginx `client_max_body_size 256k` |
 | 5 | Medium | API | Unlimited geofence count; each fence is tested against every observation | Fixed | `MAX_GEOFENCES` (200), 409 beyond |
 | 6 | Medium | WebSocket | Unlimited concurrent `/ws/live` clients | Fixed | `WS_MAX_CLIENTS` (200): handshake refused (403/1013), `ws_rejected_clients` metric |

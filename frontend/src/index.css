@@ -715,6 +715,11 @@ input {
   background: #0b1016;
   font-family: inherit;
 }
+/* OpenStreetMap's light tiles, darkened to match the UI: invert lightness,
+   rotate hues back so water stays blue, then mute. */
+.basemap {
+  filter: invert(1) hue-rotate(180deg) brightness(0.95) contrast(0.9) saturate(0.35);
+}
 .leaflet-control-attribution {
   background: rgb(10 14 20 / 0.75) !important;
   color: var(--text-faint) !important;
