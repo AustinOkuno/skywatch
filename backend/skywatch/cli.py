@@ -356,6 +356,49 @@ def _cmd_live_report(args: argparse.Namespace) -> int:
     return 0
 
 
+# --------------------------------------------------------------------------- ais-probe
+
+
+def _register_ais_probe(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    p = sub.add_parser(
+        "ais-probe", help="check an AIS recording against the fixed Texas coverage criteria"
+    )
+    p.add_argument("recording", type=Path, help="JSONL recording file or directory")
+    p.add_argument("--source", default="openwaters", help="AIS source name in the recording")
+    p.add_argument("--json", action="store_true", help="print machine-readable JSON")
+    p.set_defaults(func=_cmd_ais_probe)
+
+
+def _cmd_ais_probe(args: argparse.Namespace) -> int:
+    from skywatch.config import Settings
+    from skywatch.probe import ais_coverage
+    from skywatch.replay.recorder import read_recording
+
+    if not args.recording.exists():
+        print(f"error: {args.recording} does not exist", file=sys.stderr)
+        return 2
+    bbox = Settings().ais_bbox_tuple
+    r = ais_coverage(lambda: read_recording(args.recording), args.source, bbox)
+    if args.json:
+        print(json.dumps(r, indent=2))
+    else:
+        c = r["criteria"]
+        print(f"{r['source']}: {r['messages']} messages over {r['minutes']} min")
+        print(f"distinct MMSIs: {r['distinct_mmsis']} (need >= {c['min_mmsis']})")
+        for name, n in r["per_area"].items():
+            print(f"  {name}: {n} MMSIs (need >= {c['min_per_area']})")
+        print(
+            f"delay median {r['median_delay_s']} s, p95 {r['p95_delay_s']} s "
+            f"(need median < {c['max_median_delay_s']:g} s)"
+        )
+        print(
+            "PASS"
+            if r["passed"]
+            else "FAIL: " + ", ".join(k for k, v in r["checks"].items() if not v)
+        )
+    return 0 if r["passed"] else 1
+
+
 # --------------------------------------------------------------------------- whatif
 
 
@@ -557,6 +600,7 @@ _REGISTRARS: list[Callable[[argparse._SubParsersAction[argparse.ArgumentParser]]
     _register_replay_info,
     _register_evaluate,
     _register_live_report,
+    _register_ais_probe,
     _register_whatif,
     _register_bench,
     _register_export_demo,

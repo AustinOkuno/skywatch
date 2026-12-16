@@ -9,6 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from skywatch.models import EntityKind, Observation
+from skywatch.pipeline import stale_window
 from skywatch.schemas import GeofenceCreate
 from skywatch.store import AlertCreate, Repository, StoreWriter, WriteResult, observations
 
@@ -94,7 +95,7 @@ async def test_get_tracks_filters_kind_and_staleness(repo: Repository) -> None:
             obs(0, entity_id="111", kind=EntityKind.VESSEL),
         ]
     )
-    now = T0 + timedelta(seconds=120)
+    now = T0 + timedelta(seconds=121)  # opensky: 60 s window + 60 s delivery allowance
     live = await repo.get_tracks(now)
     assert [t.track_key for t in live] == ["aircraft:new_plane", "vessel:111"]
     assert all(not t.stale for t in live)
@@ -103,6 +104,26 @@ async def test_get_tracks_filters_kind_and_staleness(repo: Repository) -> None:
     everything = await repo.get_tracks(now, include_stale=True)
     stale = {t.track_key: t.stale for t in everything}
     assert stale == {"aircraft:old_plane": True, "aircraft:new_plane": False, "vessel:111": False}
+
+
+async def test_staleness_matches_pipeline_per_source(repo: Repository) -> None:
+    """The SQL freshness test and pipeline.stale_window agree for every source."""
+    await repo.upsert_tracks(
+        [
+            obs(0, entity_id="sbs_plane", source="sbs"),
+            obs(0, entity_id="os_plane", source="opensky"),
+            obs(0, entity_id="222", kind=EntityKind.VESSEL, source="aisstream"),
+            obs(0, entity_id="333", kind=EntityKind.VESSEL, source="openwaters"),
+        ]
+    )
+    for seconds in (61, 121, 601, 781):
+        now = T0 + timedelta(seconds=seconds)
+        rows = await repo.get_tracks(now, include_stale=True)
+        for t in rows:
+            window = stale_window(t.kind, t.source)
+            assert t.stale == (now - t.observed_at > window), (seconds, t.track_key)
+    warm = await repo.load_current(T0 + timedelta(seconds=700))
+    assert {o.entity_id for o in warm} == {"333"}
 
 
 async def test_history_ordered_and_windowed(repo: Repository) -> None:

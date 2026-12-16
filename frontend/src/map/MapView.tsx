@@ -14,7 +14,7 @@ import type { LatLngTuple } from "leaflet";
 import "leaflet/dist/leaflet.css";
 import type { Geofence, HistoryPoint, LonLat, Track } from "../api/types";
 import { labelBox, placeLabels } from "../lib/declutter";
-import { isDimmed, trackLabel } from "../lib/tracks";
+import { isDimmed, OPENWATERS_ATTRIBUTION, trackLabel, usesOpenWaters } from "../lib/tracks";
 import { trackIcon } from "./icons";
 import { ReferenceLayers } from "./ReferenceLayers";
 
@@ -149,6 +149,20 @@ function TrackMarkers({
   );
 }
 
+/** Adds a data-source credit to Leaflet's attribution control while it applies. */
+function DataAttribution({ text, show }: { text: string; show: boolean }) {
+  const map = useMap();
+  useEffect(() => {
+    const control = map.attributionControl;
+    if (!show || !control) return;
+    control.addAttribution(text);
+    return () => {
+      control.removeAttribution(text);
+    };
+  }, [map, text, show]);
+  return null;
+}
+
 /** All Leaflet rendering lives here so the rest of the UI is testable in jsdom. */
 export default function MapView(props: MapViewProps) {
   const { tracks, selectedKey, history, geofences, drawing, draft, now, showLabels } = props;
@@ -173,6 +187,7 @@ export default function MapView(props: MapViewProps) {
     >
       <ReferenceLayers />
       <TileLayer url={TILE_URL} attribution={TILE_ATTRIBUTION} subdomains="abcd" maxZoom={19} />
+      <DataAttribution text={OPENWATERS_ATTRIBUTION} show={usesOpenWaters(tracks)} />
       <ClickHandler
         drawing={drawing}
         onAddVertex={props.onAddVertex}

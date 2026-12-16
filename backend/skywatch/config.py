@@ -35,6 +35,10 @@ class Settings(BaseSettings):
 
     aisstream_api_key: str = ""
     ais_bbox: str = "25.8,-97.6,30.0,-93.5"
+    # Open Waters AIS (aiscast): aisstream-compatible /v0/stream, free personal token
+    # for non-commercial use (https://openwaters.io/ais/token/). Subscribes to AIS_BBOX.
+    openwaters_api_key: str = ""
+    openwaters_url: str = "wss://ais.openwaters.io/v0/stream"
 
     sbs_host: str = ""
     sbs_port: int = Field(default=30003, ge=1, le=65535)

@@ -1,6 +1,6 @@
 import { makeTrack, NOW } from "../test/fixtures";
 import { formatAgo, formatAltitude, formatCoord, formatHeading, formatSpeedKt } from "./format";
-import { isDimmed, matchesFilter } from "./tracks";
+import { isDimmed, matchesFilter, usesOpenWaters } from "./tracks";
 import { pointInPolygon } from "./geo";
 
 describe("formatting", () => {
@@ -46,9 +46,23 @@ describe("track helpers", () => {
   it("dims stale or old tracks, with a longer window for vessels", () => {
     const at = (s: number) => new Date(NOW - s * 1000).toISOString();
     expect(isDimmed(makeTrack({ observed_at: at(10) }), NOW)).toBe(false);
-    expect(isDimmed(makeTrack({ observed_at: at(45) }), NOW)).toBe(true);
+    expect(isDimmed(makeTrack({ observed_at: at(45), source: "sbs" }), NOW)).toBe(true);
+    expect(isDimmed(makeTrack({ observed_at: at(80) }), NOW)).toBe(true); // opensky
     expect(isDimmed(makeTrack({ kind: "vessel", observed_at: at(45) }), NOW)).toBe(false);
     expect(isDimmed(makeTrack({ observed_at: at(1), stale: true }), NOW)).toBe(true);
+  });
+  it("gives polled and relayed sources extra time before dimming", () => {
+    const at = (s: number) => new Date(NOW - s * 1000).toISOString();
+    const plane = { source: "opensky", observed_at: at(60) };
+    expect(isDimmed(makeTrack(plane), NOW)).toBe(false); // 30 + 45 s
+    expect(isDimmed(makeTrack({ ...plane, observed_at: at(76) }), NOW)).toBe(true);
+    const ship = { kind: "vessel" as const, source: "openwaters", observed_at: at(250) };
+    expect(isDimmed(makeTrack(ship), NOW)).toBe(false); // 180 + 120 s
+    expect(isDimmed(makeTrack({ ...ship, source: "aisstream" }), NOW)).toBe(true);
+  });
+  it("credits Open Waters only when its data is on the map", () => {
+    expect(usesOpenWaters([makeTrack()])).toBe(false);
+    expect(usesOpenWaters([makeTrack(), makeTrack({ source: "openwaters" })])).toBe(true);
   });
   it("point in polygon", () => {
     const sq: [number, number][] = [[0, 0], [1, 0], [1, 1], [0, 1]];

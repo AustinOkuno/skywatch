@@ -153,6 +153,12 @@ class SilentReceiverConfig(_RuleConfig):
     min_silence_s: float = Field(default=60.0, ge=0)
     ewma_alpha: float = Field(default=0.05, gt=0, le=1)
     min_messages: int = Field(default=20, ge=1)
+    batch_gap_s: float = Field(default=1.0, ge=0)
+    """Arrival gaps at least this long separate *deliveries* (a poll, a relayed batch)."""
+    batch_silence_factor: float = Field(default=3.0, gt=0)
+    """Silence must also exceed this many typical delivery gaps. Batched sources (OpenSky
+    polls every 30 s, Open Waters relays US data about once a minute) deliver many rows at
+    one instant, so the per-row EWMA is near 0 and would alarm on one slow batch."""
     require_active_peer: bool = True
     severity: Severity = "warning"
 
@@ -282,6 +288,7 @@ class _SourceState:
     last_at: datetime
     count: int = 1
     ewma_gap_s: float | None = None
+    ewma_batch_gap_s: float | None = None
     alarmed: bool = False
 
 
@@ -370,7 +377,8 @@ class IntegrityEngine:
             if s.count < cfg.min_messages or s.ewma_gap_s is None:
                 return None
             cadence = s.ewma_gap_s
-        return max(cfg.min_silence_s, cfg.silence_factor * cadence)
+        batch = cfg.batch_silence_factor * (s.ewma_batch_gap_s or 0.0)
+        return max(cfg.min_silence_s, cfg.silence_factor * cadence, batch)
 
     def _observe_source(self, obs: Observation) -> None:
         s = self._sources.get(obs.source)
@@ -381,6 +389,10 @@ class IntegrityEngine:
         gap = max(0.0, _dt(s.last_at, at))
         alpha = self.config.silent_receiver.ewma_alpha
         s.ewma_gap_s = gap if s.ewma_gap_s is None else (1 - alpha) * s.ewma_gap_s + alpha * gap
+        if gap >= self.config.silent_receiver.batch_gap_s:
+            b = s.ewma_batch_gap_s
+            # Faster learning than the per-row EWMA: deliveries are rare events.
+            s.ewma_batch_gap_s = gap if b is None else 0.8 * b + 0.2 * gap
         s.count += 1
         if at > s.last_at:
             s.last_at = at

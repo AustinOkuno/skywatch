@@ -70,6 +70,17 @@ def _aisstream(settings: Settings) -> Source:
     return AisStreamSource(settings.aisstream_api_key, settings.ais_bbox_tuple)
 
 
+def _openwaters(settings: Settings) -> Source:
+    if not settings.openwaters_api_key:
+        raise SourceDisabled("OPENWATERS_API_KEY is not set (free at openwaters.io/ais/token)")
+    return AisStreamSource(
+        settings.openwaters_api_key,
+        settings.ais_bbox_tuple,
+        url=settings.openwaters_url,
+        name="openwaters",
+    )
+
+
 def _sbs(settings: Settings) -> Source:
     if not settings.sbs_host:
         raise SourceDisabled("SBS_HOST is not set")
@@ -116,6 +127,7 @@ def default_parsers() -> dict[str, Parser]:
     return {
         "opensky": OpenSkySource(_PARSE_ONLY_BBOX).parse,
         "aisstream": AisStreamSource("", _PARSE_ONLY_BBOX).parse,
+        "openwaters": AisStreamSource("", _PARSE_ONLY_BBOX, name="openwaters").parse,
         "sbs": SbsSource("replay").parse,
         # No receiver location: replays rely on global (even/odd pair) CPR decoding.
         "beast": BeastSource("replay").parse,
@@ -126,6 +138,7 @@ def default_parsers() -> dict[str, Parser]:
 BUILTIN_FACTORIES: Mapping[str, SourceFactory] = {
     "opensky": _opensky,
     "aisstream": _aisstream,
+    "openwaters": _openwaters,
     "sbs": _sbs,
     "beast": _beast,
     "avr": _avr,

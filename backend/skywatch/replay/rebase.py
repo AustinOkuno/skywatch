@@ -29,6 +29,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from skywatch.ingest.aisstream import AISSTREAM_FORMAT_SOURCES
 from skywatch.ingest.base import RawMessage
 
 log = logging.getLogger(__name__)
@@ -96,6 +97,7 @@ def _rebase_sbs(payload: Any, shift: int) -> Any:
 PAYLOAD_REBASERS: dict[str, PayloadRebaser] = {
     "opensky": _rebase_opensky,
     "aisstream": _rebase_aisstream,
+    "openwaters": _rebase_aisstream,  # same wire format
     "sbs": _rebase_sbs,
 }
 
@@ -131,7 +133,7 @@ def payload_time(msg: RawMessage) -> datetime | None:
     try:
         if msg.source == "opensky" and isinstance(p, dict):
             return datetime.fromtimestamp(p["time"], UTC)
-        if msg.source == "aisstream" and isinstance(p, dict):
+        if msg.source in AISSTREAM_FORMAT_SOURCES and isinstance(p, dict):
             m = _AIS_TIME.match(p["MetaData"]["time_utc"])
             if m:
                 frac = (m.group(2) or ".0")[1:7].ljust(6, "0")
