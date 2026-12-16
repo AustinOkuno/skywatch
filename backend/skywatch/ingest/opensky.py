@@ -38,6 +38,17 @@ OPENSKY_TOKEN_URL = (
     "https://auth.opensky-network.org/auth/realms/opensky-network/protocol/openid-connect/token"
 )
 RETRY_AFTER_HEADER = "X-Rate-Limit-Retry-After-Seconds"
+REMAINING_HEADER = "X-Rate-Limit-Remaining"
+# Daily /states/* credit quotas (docs, "API Credits", checked 2026-12-16).
+ANONYMOUS_DAILY_CREDITS = 400
+STANDARD_DAILY_CREDITS = 4_000
+# Default poll for a registered client: 2,880 calls/day for a 1-credit bbox,
+# 72 % of the 4,000 quota, so a 24/7 run never reaches zero.
+DEFAULT_POLL_SECONDS = 30.0
+# Below this many credits, slow down to LOW_CREDIT_POLL_SECONDS instead of
+# spending the rest and going dark until the refill.
+DEFAULT_CREDIT_RESERVE = 200
+LOW_CREDIT_POLL_SECONDS = 300.0
 # Refresh the token a little before it actually expires.
 TOKEN_EXPIRY_MARGIN_S = 30.0
 
@@ -45,6 +56,46 @@ _MIN_ROW_LEN = 17
 # A whole-world states/all response is a few MB; a Texas bbox ~100 kB. Anything
 # far larger is a broken or hostile upstream: stop reading instead of buffering it.
 MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+
+
+def credit_cost(bbox: tuple[float, float, float, float]) -> int:
+    """Credits one ``/states/all`` call costs for ``bbox`` (docs table).
+
+    Area is latitude range x longitude range in square degrees: <= 25 -> 1,
+    25-100 -> 2, 100-400 -> 3, larger -> 4.
+    """
+    min_lat, min_lon, max_lat, max_lon = bbox
+    area = abs(max_lat - min_lat) * abs(max_lon - min_lon)
+    if area <= 25:
+        return 1
+    if area <= 100:
+        return 2
+    if area <= 400:
+        return 3
+    return 4
+
+
+def min_poll_seconds(cost: int, daily_credits: int) -> float:
+    """Shortest poll interval that fits ``daily_credits`` over 24 hours."""
+    return 86_400.0 * cost / daily_credits
+
+
+def next_poll_delay(
+    remaining: int | None,
+    *,
+    poll_seconds: float,
+    reserve: int,
+    low_credit_poll_seconds: float = LOW_CREDIT_POLL_SECONDS,
+) -> float:
+    """Delay before the next poll given the ``X-Rate-Limit-Remaining`` balance.
+
+    Unknown balance -> the normal interval. At or below ``reserve`` -> the slow
+    interval, so the map keeps updating (slowly) instead of hitting zero and
+    waiting out a 429 until the daily refill.
+    """
+    if remaining is not None and remaining <= reserve:
+        return max(poll_seconds, low_credit_poll_seconds)
+    return poll_seconds
 
 
 class OpenSkyError(RuntimeError):
@@ -69,9 +120,11 @@ class OpenSkySource:
         self,
         bbox: tuple[float, float, float, float],
         *,
-        poll_seconds: float = 15.0,
+        poll_seconds: float = DEFAULT_POLL_SECONDS,
         client_id: str = "",
         client_secret: str = "",
+        daily_credits: int | None = None,
+        credit_reserve: int = DEFAULT_CREDIT_RESERVE,
         client: httpx.AsyncClient | None = None,
         api_url: str = OPENSKY_API_URL,
         token_url: str = OPENSKY_TOKEN_URL,
@@ -84,9 +137,20 @@ class OpenSkySource:
     ) -> None:
         self.name = name
         self.bbox = bbox
-        self.poll_seconds = poll_seconds
         self._client_id = client_id
         self._client_secret = client_secret
+        self.credit_cost = credit_cost(bbox)
+        if daily_credits is None:
+            daily_credits = (
+                STANDARD_DAILY_CREDITS if self.authenticated else ANONYMOUS_DAILY_CREDITS
+            )
+        self.daily_credits = daily_credits
+        floor = min_poll_seconds(self.credit_cost, daily_credits)
+        self.requested_poll_seconds = poll_seconds
+        self.poll_seconds = max(poll_seconds, floor)
+        self.credit_reserve = credit_reserve
+        # Last X-Rate-Limit-Remaining seen (None until the API reports one).
+        self.credits_remaining: int | None = None
         self._client = client
         self._api_url = api_url
         self._token_url = token_url
@@ -106,6 +170,15 @@ class OpenSkySource:
     # ------------------------------------------------------------------ stream
 
     async def stream(self) -> AsyncIterator[RawMessage]:
+        # Warn here, not in __init__: replay builds parse-only instances.
+        if self.requested_poll_seconds < self.poll_seconds:
+            log.warning(
+                "opensky poll %.0fs would spend %d credits/day (quota %d); polling every %.0fs",
+                self.requested_poll_seconds,
+                int(86_400 / self.requested_poll_seconds) * self.credit_cost,
+                self.daily_credits,
+                self.poll_seconds,
+            )
         if self._client is not None:
             async for msg in self._poll_forever(self._client):
                 yield msg
@@ -127,8 +200,27 @@ class OpenSkySource:
                 payload = resp.json()
             except ValueError as exc:
                 raise OpenSkyError("states/all returned invalid JSON") from exc
+            self._note_remaining(resp)
             yield RawMessage(source=self.name, received_at=self._clock(), payload=payload)
-            await self._sleep(self.poll_seconds)
+            delay = next_poll_delay(
+                self.credits_remaining, poll_seconds=self.poll_seconds, reserve=self.credit_reserve
+            )
+            if delay > self.poll_seconds:
+                log.warning(
+                    "opensky credits low (%s left); polling every %.0fs until refill",
+                    self.credits_remaining,
+                    delay,
+                )
+            await self._sleep(delay)
+
+    def _note_remaining(self, resp: httpx.Response) -> None:
+        raw = resp.headers.get(REMAINING_HEADER)
+        if raw is None:
+            return
+        try:
+            self.credits_remaining = int(raw.strip())
+        except ValueError:
+            log.debug("ignoring non-integer %s header", REMAINING_HEADER)
 
     def _params(self) -> dict[str, str]:
         min_lat, min_lon, max_lat, max_lon = self.bbox

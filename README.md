@@ -239,7 +239,7 @@ first start. The API is also exposed directly on http://localhost:8000
 
 ```bash
 SKYWATCH_SOURCES=opensky,aisstream     # any of: opensky, aisstream, sbs, beast, avr, replay
-OPENSKY_CLIENT_ID=...                  # optional; anonymous OpenSky works with lower rate limits
+OPENSKY_CLIENT_ID=...                  # optional; anonymous OpenSky gets 400 credits/day (vs 4,000)
 OPENSKY_CLIENT_SECRET=...
 AISSTREAM_API_KEY=...                  # free at https://aisstream.io
 SBS_HOST=192.168.1.50                  # optional dump1090/readsb receiver (port 30003)
