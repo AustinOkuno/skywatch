@@ -50,3 +50,80 @@ False alarms by rule (messy delivery): ml_anomaly: 71.
 - **Metrics.** Precision = matching events (or alarms) / all events (alarms). Recall = faults with at least one matching event / all faults. False alarms are unmatched events (alarms), normalised per 1000 clean observations and per track-hour. Latency = first matching event - fault start (clamped at 0; dropouts are only detectable once the silence exceeds the threshold).
 - **Events vs alarms.** Events of the same rule on the same track chain into one alarm while consecutive events are <= 60 s apart, so a detector that fires on every message of a 3-minute episode is not rewarded (or punished) for its chattiness. Recall and latency are identical at both levels.
 - **Caveats.** All data is simulated: real feeds have receiver coverage holes, multipath, MLAT positions, ground clutter and genuinely odd but legal manoeuvres that the simulator does not produce, so real-world false-alarm rates will be higher. Faults are synthetic and mostly gross (km-scale jumps, x0 / x0.1 / x3 / x4 speeds); subtle spoofing (slow drift) is not measured. The rules were debugged against this simulator, so a perfect rule score here is an upper bound, not a field result. The ML detector is trained on the same simulator that produces the test data; its event-level precision is flattered by alarm storms (see events / alarm), so quote the alarm-level figure. Numbers are from 10 test seed(s); expect seed-to-seed variation.
+
+<!-- live-data-results: maintained by hand from `skywatch live-report`; `skywatch evaluate` keeps everything from here down -->
+
+## Live data results (real traffic)
+
+Everything above is **simulated**. This section is **real data**, recorded from the
+live services on 16 Dec 2026 (UTC) with `skywatch record` on a laptop in Texas and
+replayed with `skywatch replay-info` and `skywatch live-report`. The raw recordings
+are not in the repo (provider terms), so these numbers are copied by hand from those
+commands' output. Real data has no injected faults, so precision and recall can't be
+measured; instead every alarm was reviewed by hand as a real feed fault or a rule
+false alarm.
+
+### OpenSky ADS-B: 2 h 15 m over the Texas bbox
+
+`skywatch record` (OpenSky only), 01:19:08 to 03:33:46 UTC (7:19 to 9:34 PM CST, 15 Dec),
+bbox 27.0,-100.5 to 31.0,-96.0 (1 credit per poll), 30 s polls, OAuth2 client credentials.
+
+| Measure | Value |
+|---|---:|
+| Polls recorded | 263 (no gaps, no 401 or 429) |
+| Corrupt / truncated / out-of-order / duplicate payloads | 0 / 0 / 0 / 0 |
+| Distinct aircraft | 397 |
+| Aircraft with a position per poll (peak / median / min) | 118 / 85 / 70 |
+| Airborne per poll (peak / median) | 101 / 76 |
+| Observations / parse errors | 23,461 / 0 |
+| Pipeline: new / updated / duplicate / late / expired | 541 / 20,853 / 2,067 / 0 / 471 |
+| Track-hours (gaps over 300 s excluded) | 182.87 |
+| Data age (received minus reported position time) p50 / p95 / p99 | 5.8 / 133 / 285 s |
+| OpenSky credits used | 264 (3,993 to 3,729) |
+
+The data-age tail comes from OpenSky itself: `/states/all` keeps returning an aircraft's
+last position for up to about 5 minutes after it leaves receiver coverage. The 60 s
+per-source stale allowance (`DEFAULT_SOURCE_DELAYS`) is why the pipeline counted 0 late.
+
+**Integrity rules on real traffic** (`skywatch live-report`, 60 s alarm window):
+
+| Rules | Alarms | Alarms / track-hour | By rule |
+|---|---:|---:|---|
+| default | 10 (12 events) | 0.055 | altitude_implausible 5, kinematic_inconsistency 5 |
+| strict (`skywatch whatif`) | 80 | 0.44 | 79 more kinematic_inconsistency |
+
+Hand review of the 10 default-rule alarms:
+
+| Verdict | Alarms | Per track-hour | What it was |
+|---|---:|---:|---|
+| Real feed fault | 5 | 0.027 | single-sample barometric altitude spikes to 26-27 km (3) and 12.2 km on a taxiing aircraft (1), and one altitude dropping to 0 (all altitude_implausible) |
+| Borderline | 1 | 0.005 | kinematic: a straight-flying aircraft whose position and timestamp disagree on one sample (a stale position, harmless) |
+| Rule false alarm | 4 | 0.022 | the kinematic speed check on tight turns: a two-ship formation turning ~290° in 90 s near NAS Kingsville (2 alarms), and a light aircraft whose reported track swings 40-125° every 30 s, S-turns or a noisy track (2 alarms) |
+
+On real traffic the default rules raise **0.055 alarms per track-hour, 0.022 of them
+false** (0.027 if the borderline one counts), against 0 on the simulator. The false
+alarms come from manoeuvring the simulator doesn't produce: over a 30 s poll the
+straight-line distance between two samples in a tight turn is much shorter than the
+distance flown, so the speed it implies is far below the reported ground speed. The strict profile is
+too noisy for live use.
+
+### Open Waters AIS: 10-minute coverage probe
+
+`skywatch record` (Open Waters only) then `skywatch ais-probe`, 01:23:25 to 01:33:22 UTC.
+The pass bar was fixed before the run: at least 25 MMSIs with positions, at least 3 of
+them near the Houston Ship Channel and 3 near Corpus Christi, and a median delay under 2 min.
+
+| Measure | Value | Bar | Result |
+|---|---:|---:|---|
+| Distinct MMSIs with positions | 655 | 25 or more | pass |
+| Near Houston Ship Channel / Corpus Christi | 308 / 50 | 3 or more each | pass |
+| Delay (received minus AIS time) median / p95 | 80 / 241 s | median under 120 s | pass |
+| Messages / parse errors | 1,715 / 1 (a control frame, fixed in #39) | | |
+| Integrity alarms | 0 in 26.5 track-hours | | |
+
+### USCG AIS (MarineCadastre): 1 hour, no injected faults
+
+The public-domain clip in `backend/tests/fixtures/marinecadastre/` (30 Sep 2026,
+18:00-19:00 UTC, 1,320 vessels) produced 1 alarm in 455.6 track-hours (0.002 per
+track-hour). It is a true detection: one vessel's reported positions jump 60-100 km
+within minutes.

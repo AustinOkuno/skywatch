@@ -70,3 +70,17 @@ def test_cli_live_report(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> 
     assert "Data age" in capsys.readouterr().out
     assert "alarm_list" in json.loads(out.read_text())
     assert main(["live-report", str(tmp_path / "missing.jsonl")]) == 2
+
+
+def test_cli_live_report_time_slice(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # --start/--end split a recording by receive time (tune on one half, test on the
+    # other); the two halves add up to the whole.
+    rec = str(FIXTURES / "texas_sample.jsonl")
+    mid = "2026-12-01T12:10:00+00:00"
+    counts = []
+    for extra in ([], ["--end", mid], ["--start", mid]):
+        out = tmp_path / "r.json"
+        assert main(["live-report", rec, "--json", str(out), *extra]) == 0
+        counts.append(json.loads(out.read_text())["messages"])
+    assert 0 < counts[1] < counts[0] and counts[1] + counts[2] == counts[0]
+    assert f"--start {mid}" in capsys.readouterr().out

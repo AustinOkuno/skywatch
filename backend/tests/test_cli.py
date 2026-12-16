@@ -147,3 +147,16 @@ def test_whatif_bad_inputs(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -
     bad.write_text('{"position_jump": {"aircraft_max_sped_mps": 1}}')  # typo is rejected
     assert main(["whatif", rec, "--rules", str(bad)]) == 2
     assert "invalid config" in capsys.readouterr().err
+
+
+def test_evaluate_keeps_live_data_section(tmp_path: Path) -> None:
+    from skywatch.cli import LIVE_MARKER, keep_live_section
+
+    out = tmp_path / "METRICS.md"
+    assert keep_live_section("# sim\n", out) == "# sim\n"
+    out.write_text("# old sim\n\nstale numbers\n")
+    assert keep_live_section("# sim\n", out) == "# sim\n"
+    out.write_text(f"# old sim\n\n{LIVE_MARKER}\n## Live data results\nreal\n")
+    assert (
+        keep_live_section("# sim\n", out) == f"# sim\n\n{LIVE_MARKER}\n## Live data results\nreal\n"
+    )
