@@ -4,7 +4,8 @@ Read this file and `docs/LESSONS.md` before starting any change. Add to
 `docs/LESSONS.md` whenever CI, a review, or a test catches a mistake.
 
 ## Project
-SkyWatch: real-time aircraft (OpenSky, ADS-B/SBS) and ship (AIS via aisstream.io)
+SkyWatch: real-time aircraft (OpenSky, ADS-B/SBS) and ship (AIS: Open Waters live,
+NOAA MarineCadastre replay; aisstream.io adapter deprecated)
 tracker for Texas, with geofence alerts, record/replay, and a Track Integrity
 module (rules + ML anomaly detection, fault injection, measured metrics).
 

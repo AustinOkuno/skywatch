@@ -54,7 +54,7 @@ Health of each ingestion source.
 ```
 `status` is one of `connected`, `reconnecting`, `down`, `disabled`.
 `parse_errors` counts malformed upstream rows/messages that were skipped. For a
-`disabled` source, `last_error` holds the reason (e.g. `AISSTREAM_API_KEY is not set`).
+`disabled` source, `last_error` holds the reason (e.g. `OPENWATERS_API_KEY is not set`).
 
 ### `GET /api/stats`
 Pipeline counters (received / new / updated / late / duplicate / rejected), store
@@ -102,8 +102,8 @@ status with uptime, and the `/readyz` checks.
  "bucket_s": 10.0, "window_s": 600.0,
  "buckets": [{
    "start": "2026-12-01T12:00:00Z", "seconds": 5.0,
-   "messages": {"opensky": 40, "aisstream": 12},
-   "messages_per_s": {"opensky": 8.0, "aisstream": 2.4},
+   "messages": {"opensky": 40, "openwaters": 12},
+   "messages_per_s": {"opensky": 8.0, "openwaters": 2.4},
    "outcomes": {"new": 3, "updated": 41, "late": 1, "duplicate": 6, "rejected": 1},
    "lag_p50_ms": 0.21, "lag_p99_ms": 3.4, "lag_samples": 44,
    "ws_clients": 2, "writer_queue_depth": 17}],
@@ -142,7 +142,7 @@ Readiness. 200 when every check passes, otherwise 503 with the same body:
  "checks": {
    "database": {"ok": true},
    "writer": {"ok": true, "running": true, "stalled_s": 0.0, "queue_depth": 0},
-   "sources": {"ok": true, "enabled": ["opensky", "aisstream"], "not_down": ["opensky"]}}}
+   "sources": {"ok": true, "enabled": ["opensky", "openwaters"], "not_down": ["opensky"]}}}
 ```
 - `database`: `SELECT 1` within 2 s (on failure `error` holds the reason).
 - `writer`: the store-writer task is running and no batch (retries included) has
