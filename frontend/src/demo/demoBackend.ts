@@ -202,5 +202,5 @@ export async function createDemoBackend(): Promise<Backend> {
   session.start();
   const { mountDemoControls } = await import("./DemoControls");
   mountDemoControls(session);
-  return { api: demoApi(session), live: demoTransport(session) };
+  return { api: demoApi(session), live: demoTransport(session), feedLabel: "Replay" };
 }

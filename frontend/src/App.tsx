@@ -105,6 +105,7 @@ export default function App({ backend }: { backend: Backend }) {
         alertCount={data.alerts.length}
         now={now}
         modeLabel={backend.label}
+        feedLabel={backend.feedLabel}
         view={view}
         onViewChange={changeView}
       />

@@ -189,6 +189,13 @@ input {
   box-shadow: 0 0 0 3px rgb(34 197 94 / 0.2);
   animation: pulse 2s infinite;
 }
+/* Demo replay / mock data: connected, but not a live feed, so no green pulse. */
+.conn-pill--replay {
+  color: var(--text-dim);
+}
+.conn-pill--replay .conn-pill__dot {
+  background: var(--text-dim);
+}
 .conn-pill--reconnecting,
 .conn-pill--connecting {
   color: var(--warn);

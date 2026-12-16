@@ -8,7 +8,7 @@ test.beforeEach(async ({ page }) => {
 test("mock mode is labelled and shows simulated traffic", async ({ page }) => {
   await expect(page.locator(".badge--mode")).toHaveText("MOCK DATA");
   await expectMapWithTracks(page, 3);
-  await expect(page.locator(".conn-pill")).toHaveText("Live");
+  await expect(page.locator(".conn-pill")).toHaveText("Mock");
   await expect(page.locator(".source").first()).toBeVisible();
 });
 

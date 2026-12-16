@@ -488,5 +488,5 @@ export function createMockBackend(): Backend {
     };
   };
 
-  return { api, live, label: "MOCK DATA" };
+  return { api, live, label: "MOCK DATA", feedLabel: "Mock" };
 }

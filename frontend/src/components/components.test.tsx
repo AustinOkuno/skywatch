@@ -4,6 +4,7 @@ import { AlertsFeed } from "./AlertsFeed";
 import { ConnectionBanner } from "./ConnectionBanner";
 import { GeofencePanel } from "./GeofencePanel";
 import { SourceHealthPanel } from "./SourceHealthPanel";
+import { TopBar } from "./TopBar";
 import { TrackDetails } from "./TrackDetails";
 
 describe("AlertsFeed", () => {
@@ -122,6 +123,40 @@ describe("ConnectionBanner", () => {
       <ConnectionBanner connection={{ status: "reconnecting", attempt: 3, retryAt: NOW + 3200 }} now={NOW} />,
     );
     expect(screen.getByRole("status")).toHaveTextContent("retrying in 4s (attempt 3)");
+  });
+});
+
+describe("TopBar connection pill", () => {
+  const counts = { aircraft: 1, vessel: 2 };
+  const open = { status: "open", attempt: 0, retryAt: null } as const;
+  const pill = (c: HTMLElement) => c.querySelector(".conn-pill");
+
+  it("says Live only for a real live feed", () => {
+    const { container } = render(<TopBar connection={open} counts={counts} alertCount={0} now={NOW} />);
+    expect(pill(container)).toHaveTextContent("Live");
+    expect(pill(container)).toHaveClass("conn-pill--open");
+  });
+
+  it("says Replay, without the live styling, for the recorded demo", () => {
+    const { container } = render(
+      <TopBar connection={open} counts={counts} alertCount={0} now={NOW} feedLabel="Replay" />,
+    );
+    expect(pill(container)).toHaveTextContent("Replay");
+    expect(pill(container)).not.toHaveTextContent("Live");
+    expect(pill(container)).toHaveClass("conn-pill--replay");
+  });
+
+  it("still reports a lost connection in replay mode", () => {
+    const { container } = render(
+      <TopBar
+        connection={{ status: "reconnecting", attempt: 1, retryAt: null }}
+        counts={counts}
+        alertCount={0}
+        now={NOW}
+        feedLabel="Replay"
+      />,
+    );
+    expect(pill(container)).toHaveTextContent("Reconnecting");
   });
 });
 
