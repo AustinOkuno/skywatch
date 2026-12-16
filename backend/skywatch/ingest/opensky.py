@@ -146,14 +146,7 @@ class OpenSkySource:
             )
         self.daily_credits = daily_credits
         floor = min_poll_seconds(self.credit_cost, daily_credits)
-        if poll_seconds < floor:
-            log.warning(
-                "opensky poll %.0fs would spend %d credits/day (quota %d); polling every %.0fs",
-                poll_seconds,
-                int(86_400 / poll_seconds) * self.credit_cost,
-                daily_credits,
-                floor,
-            )
+        self.requested_poll_seconds = poll_seconds
         self.poll_seconds = max(poll_seconds, floor)
         self.credit_reserve = credit_reserve
         # Last X-Rate-Limit-Remaining seen (None until the API reports one).
@@ -177,6 +170,15 @@ class OpenSkySource:
     # ------------------------------------------------------------------ stream
 
     async def stream(self) -> AsyncIterator[RawMessage]:
+        # Warn here, not in __init__: replay builds parse-only instances.
+        if self.requested_poll_seconds < self.poll_seconds:
+            log.warning(
+                "opensky poll %.0fs would spend %d credits/day (quota %d); polling every %.0fs",
+                self.requested_poll_seconds,
+                int(86_400 / self.requested_poll_seconds) * self.credit_cost,
+                self.daily_credits,
+                self.poll_seconds,
+            )
         if self._client is not None:
             async for msg in self._poll_forever(self._client):
                 yield msg

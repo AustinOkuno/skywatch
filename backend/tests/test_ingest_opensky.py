@@ -269,11 +269,17 @@ def test_default_poll_fits_standard_quota() -> None:
     assert 86_400 / src.poll_seconds * src.credit_cost <= 0.75 * src.daily_credits
 
 
-def test_poll_raised_to_quota_floor(caplog: pytest.LogCaptureFixture) -> None:
+async def test_poll_raised_to_quota_floor(caplog: pytest.LogCaptureFixture) -> None:
     authed = OpenSkySource(BBOX, poll_seconds=15, client_id="id", client_secret="s")
     assert authed.daily_credits == 4_000
     assert authed.poll_seconds == pytest.approx(21.6)
-    assert "5760 credits/day" in caplog.text
+    assert caplog.text == ""  # parse-only instances (replay) stay quiet
+    server, clock = Server(), FakeClock()
+    src, client = make(server, clock)
+    src.requested_poll_seconds = 10  # as if configured below the floor
+    await take(src, 1)
+    assert "8640 credits/day" in caplog.text
+    await client.aclose()
     anon = OpenSkySource(BBOX, poll_seconds=15)
     assert anon.daily_credits == 400
     assert anon.poll_seconds == pytest.approx(216.0)
